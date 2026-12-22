@@ -15,6 +15,7 @@ import {
 type Step =
   | "email"        // Enter email
   | "local-auth"   // Existing user: PIN or fingerprint
+  | "two-step"     // Account 2SV 6-digit PIN challenge
   | "otp"          // New user: verify email OTP
   | "register"     // New user: choose username
   | "set-pin";     // After first login: set PIN
@@ -82,6 +83,8 @@ export default function LoginPage() {
   // Biometrics
   const [hasBiometrics, setHasBiometrics] = useState(false);
   const [loggedInToken, setLoggedInToken] = useState<{ token: string; user: any } | null>(null);
+  const [twoStepPin, setTwoStepPin] = useState("");
+  const [twoStepEmail, setTwoStepEmail] = useState("");
 
   const { theme, setTheme } = useTheme();
   const { login, isAuthenticated, isLoading: authLoading } = useAuth();
@@ -91,6 +94,15 @@ export default function LoginPage() {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
       const err = params.get("error");
+      const reqTwoStep = params.get("requiresTwoStep");
+      const twoStepMail = params.get("email");
+      if (reqTwoStep === "true" && twoStepMail) {
+        setLoginMode("email");
+        setEmail(twoStepMail);
+        setTwoStepEmail(twoStepMail);
+        setStep("two-step");
+        setInfo("Enter your 6-digit Two-Step Verification PIN to continue.");
+      }
       if (err) {
         const errorDescriptions: Record<string, string> = {
           invalid_oauth_state: "Google security verification failed or expired. Please try again.",
@@ -133,8 +145,13 @@ export default function LoginPage() {
 
         const data = await res.json();
         if (res.ok && data.requiresTwoStep) {
-          setError(data.message || "Two-Step Verification is enabled on this account. Please enter your 2SV PIN in the mobile app or with email login.");
-          setInfo("");
+          const targetEmail = (data.email || email).trim().toLowerCase();
+          setTwoStepEmail(targetEmail);
+          setEmail(targetEmail);
+          setTwoStepPin("");
+          setStep("two-step");
+          setInfo("Google account verified. Enter your 6-digit Two-Step Verification PIN.");
+          setError("");
           setIsLoading(false);
           return;
         }
@@ -497,7 +514,11 @@ export default function LoginPage() {
       const data = await res.json();
       if (res.ok) {
         if (data.requiresTwoStep) {
-          setError("🛡️ Two-Step Verification is active on this account. Open DOLSYX Mobile to verify your 6-digit PIN or scan QR code.");
+          const targetEmail = (data.email || email).trim().toLowerCase();
+          setTwoStepEmail(targetEmail);
+          setTwoStepPin("");
+          setStep("two-step");
+          setInfo("Enter your 6-digit Two-Step Verification PIN to finish signing in.");
           return;
         }
         setInfo("Login successful! Redirecting...");
@@ -628,6 +649,42 @@ export default function LoginPage() {
     if (loggedInToken) login(loggedInToken.token, loggedInToken.user);
   };
 
+  const handleTwoStepSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedPin = twoStepPin.replace(/[^0-9]/g, "").trim();
+    const targetEmail = (twoStepEmail || email).trim().toLowerCase();
+    if (cleanedPin.length !== 6) {
+      setError("Please enter your 6-digit Two-Step Verification PIN.");
+      return;
+    }
+    setIsLoading(true);
+    setError("");
+    setInfo("");
+    try {
+      const res = await fetch(`${API_URL}/api/auth/two-step/verify-login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: targetEmail,
+          pin: cleanedPin,
+          deviceType: "web",
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.token && data.user) {
+        setInfo("Two-Step Verification successful! Redirecting...");
+        login(data.token, data.user);
+        router.push("/chat");
+      } else {
+        setError(data.message || "Incorrect Two-Step Verification PIN.");
+      }
+    } catch {
+      setError("Unable to verify Two-Step Verification PIN. Please try again.");
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   // ──────────────────────────────────────────────────────────────────────
   //  OTP digit helpers
   // ──────────────────────────────────────────────────────────────────────
@@ -726,6 +783,7 @@ export default function LoginPage() {
   const stepLabel: Record<Step, string> = {
     "email": "Enter your email to continue",
     "local-auth": "Verify it's you",
+    "two-step": "Two-Step Verification",
     "otp": "Enter the code sent to your email",
     "register": "Complete your account setup",
     "set-pin": "Set a PIN for quick login",
@@ -1094,6 +1152,57 @@ export default function LoginPage() {
               </button>
             </div>
           </div>
+        )}
+
+        {/* ── STEP: Two-Step Verification (6-digit account PIN) ── */}
+        {step === "two-step" && (
+          <form className="mt-8 space-y-6" onSubmit={handleTwoStepSubmit}>
+            <div className="text-center text-xs text-[var(--theme-text-secondary)]">
+              Two-Step Verification is enabled for{" "}
+              <span className="font-semibold text-[var(--theme-text-primary)]">{twoStepEmail || email}</span>
+            </div>
+            <div>
+              <label className="block text-[10px] font-bold uppercase tracking-wider text-[var(--theme-text-secondary)] mb-2">
+                6-Digit Two-Step PIN
+              </label>
+              <div className="relative">
+                <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-4 text-[var(--theme-text-secondary)]">
+                  <ShieldCheck className="h-4 w-4 text-[var(--theme-accent)]" />
+                </div>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  pattern="[0-9]{6}"
+                  maxLength={6}
+                  required
+                  autoFocus
+                  value={twoStepPin}
+                  onChange={(e) => setTwoStepPin(e.target.value.replace(/[^0-9]/g, "").slice(0, 6))}
+                  placeholder="••••••"
+                  className="block w-full rounded-full border border-[var(--theme-border-color)] bg-[var(--theme-bg-sidebar-search)] py-3.5 pl-10 pr-4 text-center text-lg font-bold tracking-[0.5em] text-[var(--theme-text-primary)] focus:border-[var(--theme-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--theme-accent)]"
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={isLoading || twoStepPin.length !== 6}
+              className="flex w-full items-center justify-center gap-2 rounded-full py-3.5 text-sm font-extrabold text-[var(--theme-accent-text)] bg-[var(--theme-accent)] hover:opacity-95 disabled:opacity-50 transition-all cursor-pointer shadow-lg"
+            >
+              {isLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : "Verify PIN & Sign In"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setStep("email");
+                setTwoStepPin("");
+                setError("");
+                setInfo("");
+              }}
+              className="w-full text-center text-xs text-[var(--theme-text-secondary)] hover:text-[var(--theme-accent)] hover:underline cursor-pointer"
+            >
+              ← Back to Sign In
+            </button>
+          </form>
         )}
 
         {/* ── STEP: OTP (new user email verification) ── */}

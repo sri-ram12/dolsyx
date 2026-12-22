@@ -132,6 +132,12 @@ export default function LoginPage() {
         });
 
         const data = await res.json();
+        if (res.ok && data.requiresTwoStep) {
+          setError(data.message || "Two-Step Verification is enabled on this account. Please enter your 2SV PIN in the mobile app or with email login.");
+          setInfo("");
+          setIsLoading(false);
+          return;
+        }
         if (res.ok && data.token && data.user) {
           if (data.needsUsername) {
             router.push(
@@ -156,6 +162,7 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
+    if (loginMode !== "email" || step !== "email") return;
 
     const clientId = "135176717661-ugfua55saob2pfm6er1f8o9bunubhdsp.apps.googleusercontent.com";
 
@@ -171,7 +178,7 @@ export default function LoginPage() {
           cancel_on_tap_outside: true,
         });
 
-        if (googleBtnRef.current && step === "email") {
+        if (googleBtnRef.current) {
           googleBtnRef.current.innerHTML = "";
           google.accounts.id.renderButton(googleBtnRef.current, {
             theme: "outline",
@@ -198,7 +205,7 @@ export default function LoginPage() {
       script.onload = initGis;
       document.body.appendChild(script);
     }
-  }, [handleGoogleCredentialResponse, step]);
+  }, [handleGoogleCredentialResponse, step, loginMode]);
 
   const handleGoogleSignIn = useCallback(() => {
     const google = (window as any).google;

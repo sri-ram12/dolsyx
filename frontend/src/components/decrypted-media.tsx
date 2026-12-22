@@ -60,11 +60,13 @@ export const DecryptedImage: React.FC<DecryptedImageProps> = ({
   className = "w-full max-h-96 object-cover cursor-pointer hover:opacity-90 transition-opacity",
   onClick,
 }) => {
+  const cacheKey = mediaKey ? `${mediaUrl}::${mediaKey}` : mediaUrl;
+  const [retryCount, setRetryCount] = useState(0);
   const [src, setSrc] = useState<string>(() => {
     if (!isE2EEMedia || !mediaKey) {
       return resolveMediaUrl(mediaUrl);
     }
-    return decryptedBlobCache.get(mediaUrl) || "";
+    return decryptedBlobCache.get(cacheKey) || "";
   });
   const [loading, setLoading] = useState<boolean>(!src);
   const [error, setError] = useState<boolean>(false);
@@ -80,8 +82,8 @@ export const DecryptedImage: React.FC<DecryptedImageProps> = ({
     }
 
     // Check cached decrypted Object URL
-    if (decryptedBlobCache.has(mediaUrl)) {
-      setSrc(decryptedBlobCache.get(mediaUrl)!);
+    if (decryptedBlobCache.has(cacheKey)) {
+      setSrc(decryptedBlobCache.get(cacheKey)!);
       setLoading(false);
       return;
     }
@@ -102,7 +104,7 @@ export const DecryptedImage: React.FC<DecryptedImageProps> = ({
         const blob = new Blob([decryptedBuffer], { type: mimeType });
         const blobUrl = URL.createObjectURL(blob);
 
-        decryptedBlobCache.set(mediaUrl, blobUrl);
+        decryptedBlobCache.set(cacheKey, blobUrl);
         if (isMounted) {
           setSrc(blobUrl);
           setLoading(false);
@@ -121,7 +123,7 @@ export const DecryptedImage: React.FC<DecryptedImageProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [mediaUrl, mediaKey, nonce, isE2EEMedia]);
+  }, [mediaUrl, mediaKey, nonce, isE2EEMedia, cacheKey, retryCount]);
 
   if (loading) {
     return (
@@ -141,8 +143,9 @@ export const DecryptedImage: React.FC<DecryptedImageProps> = ({
           onClick={() => {
             setError(false);
             setLoading(true);
-            decryptedBlobCache.delete(mediaUrl);
+            decryptedBlobCache.delete(cacheKey);
             setSrc("");
+            setRetryCount((c) => c + 1);
           }}
           className="mt-2.5 flex items-center gap-1.5 px-3 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white text-[11px] font-semibold transition-colors"
         >
@@ -180,11 +183,13 @@ export const DecryptedVideo: React.FC<DecryptedVideoProps> = ({
   className = "w-full max-h-72 object-contain bg-black rounded-2xl",
   fileName = "dolsyx_video.mp4",
 }) => {
+  const cacheKey = mediaKey ? `${mediaUrl}::${mediaKey}` : mediaUrl;
+  const [retryCount, setRetryCount] = useState(0);
   const [src, setSrc] = useState<string>(() => {
     if (!isE2EEMedia || !mediaKey) {
       return resolveMediaUrl(mediaUrl);
     }
-    return decryptedBlobCache.get(mediaUrl) || "";
+    return decryptedBlobCache.get(cacheKey) || "";
   });
   const [loading, setLoading] = useState<boolean>(!src);
   const [error, setError] = useState<boolean>(false);
@@ -199,8 +204,8 @@ export const DecryptedVideo: React.FC<DecryptedVideoProps> = ({
       return;
     }
 
-    if (decryptedBlobCache.has(mediaUrl)) {
-      setSrc(decryptedBlobCache.get(mediaUrl)!);
+    if (decryptedBlobCache.has(cacheKey)) {
+      setSrc(decryptedBlobCache.get(cacheKey)!);
       setLoading(false);
       return;
     }
@@ -221,7 +226,7 @@ export const DecryptedVideo: React.FC<DecryptedVideoProps> = ({
         const blob = new Blob([decryptedBuffer], { type: mimeType });
         const blobUrl = URL.createObjectURL(blob);
 
-        decryptedBlobCache.set(mediaUrl, blobUrl);
+        decryptedBlobCache.set(cacheKey, blobUrl);
         if (isMounted) {
           setSrc(blobUrl);
           setLoading(false);
@@ -240,7 +245,7 @@ export const DecryptedVideo: React.FC<DecryptedVideoProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [mediaUrl, mediaKey, nonce, isE2EEMedia]);
+  }, [mediaUrl, mediaKey, nonce, isE2EEMedia, cacheKey, retryCount]);
 
   if (loading) {
     return (
@@ -262,8 +267,9 @@ export const DecryptedVideo: React.FC<DecryptedVideoProps> = ({
           onClick={() => {
             setError(false);
             setLoading(true);
-            decryptedBlobCache.delete(mediaUrl);
+            decryptedBlobCache.delete(cacheKey);
             setSrc("");
+            setRetryCount((c) => c + 1);
           }}
           className="mt-3 flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white text-[12px] font-semibold transition-colors"
         >
@@ -288,7 +294,6 @@ export const DecryptedVideo: React.FC<DecryptedVideoProps> = ({
           setError(true);
         }}
       >
-        <source src={src} type="video/mp4" />
         Your browser does not support video playback.
       </video>
     </div>

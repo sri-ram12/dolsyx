@@ -656,6 +656,8 @@ export const initChatSocket = (io: Server) => {
     });
 
     // Handle real-time messaging with SUB-0.2MS ZERO-LAG DELIVERY
+    const socketTempMessageCache = new Map<string, { messageId: string; createdAt: string; ts: number }>();
+
     socket.on("send_message", async (data: {
       id?: string;
       tempId?: string;
@@ -695,6 +697,31 @@ export const initChatSocket = (io: Server) => {
         // Allow empty content for media & location messages
         if (!mediaUrl && !latitude && (!content || !content.trim())) return;
 
+        // Idempotency guard: if the same tempId arrives again over a flaky socket, re-ACK without creating a duplicate DB row
+        if (effectiveTempId && typeof effectiveTempId === "string") {
+          const dedupKey = `${conversationId}:${effectiveTempId}`;
+          const prevSent = socketTempMessageCache.get(dedupKey);
+          if (prevSent && Date.now() - prevSent.ts < 300_000) {
+            socket.emit("message_sent", {
+              tempId: effectiveTempId,
+              messageId: prevSent.messageId,
+              conversationId,
+            });
+            if (typeof callback === "function") {
+              try {
+                callback({
+                  status: "ok",
+                  tempId: effectiveTempId,
+                  messageId: prevSent.messageId,
+                  conversationId,
+                  createdAt: prevSent.createdAt,
+                });
+              } catch (_) {}
+            }
+            return;
+          }
+        }
+
         // Fast participant lookup via in-memory cache
         const now = Date.now();
         let cached = convParticipantsCache.get(conversationId);
@@ -731,6 +758,17 @@ export const initChatSocket = (io: Server) => {
         const messageId = (clientMessageId && !clientMessageId.startsWith("temp"))
           ? clientMessageId
           : `msg_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+        if (effectiveTempId && typeof effectiveTempId === "string") {
+          socketTempMessageCache.set(`${conversationId}:${effectiveTempId}`, {
+            messageId,
+            createdAt: new Date().toISOString(),
+            ts: Date.now(),
+          });
+          if (socketTempMessageCache.size > 200) {
+            const oldestKey = socketTempMessageCache.keys().next().value;
+            if (oldestKey) socketTempMessageCache.delete(oldestKey);
+          }
+        }
         const instantMessage: any = {
           id: messageId,
           content: content ? content.trim() : "",

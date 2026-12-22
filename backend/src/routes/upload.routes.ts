@@ -4,7 +4,7 @@ import path from "path";
 import fs from "fs";
 import { authenticateToken } from "../middleware/auth.middleware.js";
 import { uploadRateLimiter } from "../middleware/rateLimit.middleware.js";
-import cloudinary from "../config/cloudinary.config.js";
+import cloudinary, { getCloudinaryStorage } from "../config/cloudinary.config.js";
 
 const router = Router();
 
@@ -39,8 +39,15 @@ router.get("/sign", authenticateToken, (req: any, res: any) => {
   });
 });
 
-// Configure storage
-const storage = multer.diskStorage({
+// Configure storage (Cloudinary primary, disk fallback)
+const hasCloudinary = Boolean(
+  process.env.CLOUDINARY_CLOUD_NAME &&
+  process.env.CLOUDINARY_API_KEY &&
+  process.env.CLOUDINARY_API_SECRET
+);
+const cloudinaryStorage = hasCloudinary ? getCloudinaryStorage("dolsyx_uploads") : null;
+
+const diskStorage = multer.diskStorage({
   destination: (req, file, cb) => {
     const uploadDir = process.env.VERCEL === "1" ? "/tmp/uploads/" : "uploads/";
     if (!fs.existsSync(uploadDir)) {
@@ -50,31 +57,36 @@ const storage = multer.diskStorage({
   },
   filename: (req, file, cb) => {
     const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
-    cb(null, uniqueSuffix + path.extname(file.originalname));
+    cb(null, uniqueSuffix + path.extname(file.originalname || ""));
   },
 });
 
-const upload = multer({ 
-  storage,
+const upload = multer({
+  storage: cloudinaryStorage || diskStorage,
   limits: { fileSize: 200 * 1024 * 1024 }, // 200MB max file size
+});
+const diskUpload = multer({
+  storage: diskStorage,
+  limits: { fileSize: 200 * 1024 * 1024 },
 });
 
 router.post("/", uploadRateLimiter, authenticateToken, (req, res) => {
-  upload.any()(req, res, (err: any) => {
-    if (err) {
-      return res.status(400).json({ message: err.message || "Upload error" });
-    }
-    const files = req.files as Express.Multer.File[] | undefined;
+  const handleUploadedFiles = (files: Express.Multer.File[] | undefined) => {
     if (!files || files.length === 0) {
       return res.status(400).json({ message: "No file uploaded" });
     }
+    const normalizeUrl = (raw: string): string =>
+      raw.startsWith("http://res.cloudinary.com/") ? raw.replace(/^http:\/\//, "https://") : raw;
+
     const getCleanUrl = (f: any): string => {
-      if (f.path && (f.path.startsWith("http://") || f.path.startsWith("https://"))) {
-        return f.path;
+      if (f.secure_url && typeof f.secure_url === "string") {
+        return normalizeUrl(f.secure_url);
       }
-      if (f.secure_url) return f.secure_url;
+      if (f.path && (f.path.startsWith("http://") || f.path.startsWith("https://"))) {
+        return normalizeUrl(f.path);
+      }
       if (f.url && typeof f.url === "string" && (f.url.startsWith("http://") || f.url.startsWith("https://") || f.url.startsWith("/uploads/"))) {
-        return f.url;
+        return normalizeUrl(f.url);
       }
       if (f.filename && f.filename !== "undefined") {
         return `/uploads/${f.filename}`;
@@ -105,6 +117,21 @@ router.post("/", uploadRateLimiter, authenticateToken, (req, res) => {
       fileUrl: first.fileUrl,
       files: uploadedFiles
     });
+  };
+
+  upload.any()(req, res, (err: any) => {
+    if (err) {
+      if (cloudinaryStorage) {
+        return diskUpload.any()(req, res, (diskErr: any) => {
+          if (diskErr) {
+            return res.status(400).json({ message: diskErr.message || "Upload error" });
+          }
+          return handleUploadedFiles(req.files as Express.Multer.File[] | undefined);
+        });
+      }
+      return res.status(400).json({ message: err.message || "Upload error" });
+    }
+    return handleUploadedFiles(req.files as Express.Multer.File[] | undefined);
   });
 });
 

@@ -25,25 +25,35 @@ import { API_URL } from "@/context/auth-context";
 
 export function resolveMediaUrl(url: string | null | undefined): string {
   if (!url) return "";
-  
-  // Return early if already absolute, blob, or data URI
+
+  // Return early if already blob or data URI
   if (url.startsWith("blob:") || url.startsWith("data:")) {
     return url;
   }
-  
-  // Extract path if it contains /uploads/
+
+  // Always upgrade Cloudinary HTTP URLs to HTTPS to prevent mixed-content blocks
+  if (url.startsWith("http://res.cloudinary.com/")) {
+    return url.replace(/^http:\/\//, "https://");
+  }
+
+  // Return early if already an external HTTP(S) URL (except localhost or own host relative /uploads/)
+  if ((url.startsWith("http://") || url.startsWith("https://")) && !url.includes("/uploads/")) {
+    return url;
+  }
+
+  // Extract relative path if it contains /uploads/
   const uploadsIndex = url.indexOf("/uploads/");
   if (uploadsIndex !== -1) {
     const relativePath = url.substring(uploadsIndex);
     const base = API_URL || "";
     return `${base}${relativePath}`;
   }
-  
+
   if (url.startsWith("/")) {
     const base = API_URL || "";
     return `${base}${url}`;
   }
-  
+
   return url;
 }
 

@@ -217,11 +217,16 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
     for (final item in itemsToProcess) {
       if (!mounted) break;
       if (item['isUploading'] == true) continue; // Skip in-flight uploads to prevent duplicate sends
+      final tempId = item['tempId'] as String;
+      final authProvider = Provider.of<AuthProvider>(context, listen: false);
+      if (authProvider.socketService.isTempIdConfirmed(tempId)) {
+        _pendingMediaUploadQueue.removeWhere((q) => q['tempId'] == tempId);
+        continue;
+      }
       item['isUploading'] = true;
       try {
         final apiService = ApiService();
         final file = item['file'] as File;
-        final tempId = item['tempId'] as String;
         final caption = item['caption'] as String;
         final mediaType = item['mediaType'] as String;
         final isViewOnce = item['isViewOnce'] as bool;
@@ -244,10 +249,29 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
           final serverFileUrl = response['fileUrl'] as String;
           await E2EEMediaCache.saveDecryptedMedia(serverFileUrl, rawBytes, mediaType: mediaType);
           _pendingMediaUploadQueue.removeWhere((q) => q['tempId'] == tempId);
+          final myUserId = (authProvider.user?['id'] ?? authProvider.user?['_id'])?.toString() ?? '';
           setState(() {
-            _messages.removeWhere((m) => m.id == tempId);
+            final idx = _messages.indexWhere((m) => m.id == tempId);
+            if (idx != -1) {
+              _messages[idx] = Message(
+                id: tempId,
+                content: caption,
+                senderId: myUserId,
+                conversationId: widget.conversationId,
+                mediaUrl: serverFileUrl,
+                mediaType: mediaType,
+                isViewOnce: isViewOnce,
+                isPending: true,
+                createdAt: _messages[idx].createdAt,
+                mediaKey: encResult['mediaKeyB64'],
+                nonce: encResult['nonceB64'],
+                isE2EEMedia: true,
+                fileSize: item['fileSize'] as int?,
+                fileName: item['fileName'] as String?,
+                thumbnail: _messages[idx].thumbnail,
+              );
+            }
           });
-          final authProvider = Provider.of<AuthProvider>(context, listen: false);
           final mediaPayload = jsonEncode({
             'encryptedMedia': true,
             'mediaUrl': serverFileUrl,
@@ -263,6 +287,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
             mediaUrl: serverFileUrl,
             mediaType: mediaType,
             isViewOnce: isViewOnce,
+            tempId: tempId,
           );
         } else {
           item['isUploading'] = false;
@@ -1094,6 +1119,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
   }
 
   Timer? _serverlessPollTimer;
+  StreamSubscription? _restMessageSubscription;
   bool _isFetchingMessages = false;
   String? _lastRawMessagesBody;
 
@@ -1147,6 +1173,11 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
     authProvider.socketService.joinConversation(widget.conversationId);
     authProvider.socketService.onMessageReceived(_onMessageReceivedHandler!);
     authProvider.socketService.onEncryptedMessageReceived(_onEncryptedMessageReceivedHandler!);
+    _restMessageSubscription = authProvider.socketService.onMessageStream.listen((data) {
+      if (data is Map && data['isRestFallback'] == true) {
+        _handleIncomingMessage(data);
+      }
+    });
     
     // Phase 23: Fetch Draft
     authProvider.socketService.socket?.emitWithAck('get_draft', {
@@ -1253,6 +1284,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
   @override
   void dispose() {
     _serverlessPollTimer?.cancel();
+    _restMessageSubscription?.cancel();
     _remoteUserTypingNotifier.dispose();
     _remoteUserOnlineNotifier.dispose();
     _remoteUserLastSeenNotifier.dispose();
@@ -1524,6 +1556,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
       final tempId = data['tempId']?.toString();
       final messageId = data['messageId']?.toString();
       if (tempId != null && messageId != null) {
+        _lastRawMessagesBody = null;
         Message? confirmed;
         setState(() {
           final index = _messages.indexWhere((m) => m.id == tempId || m.id == messageId);
@@ -1555,8 +1588,15 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
               sender: old.sender,
               isPending: false,
               isPinned: old.isPinned,
+              mediaKey: old.mediaKey,
+              nonce: old.nonce,
+              isE2EEMedia: old.isE2EEMedia,
+              fileSize: old.fileSize,
+              fileName: old.fileName,
+              thumbnail: old.thumbnail,
             );
             _messages[index] = confirmed!;
+            _messages.removeWhere((m) => m.id == tempId && m.id != messageId);
           }
         });
         if (confirmed != null) {
@@ -1598,7 +1638,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
       String content = (rawMsg['content'] ?? '').toString();
       final senderId = (rawMsg['senderId'] ?? rawMsg['sender']?['id'] ?? '').toString();
 
-      if (content.isNotEmpty && content.trim().startsWith('{') && (content.contains('ciphertext') || content.contains('"e2ee"'))) {
+      if (content.isNotEmpty && content.trim().startsWith('{')) {
         try {
           final decryptedMsgMap = await BackgroundCryptoWorker().decryptSingleMessageInBackground(
             rawMessage: rawMsg,
@@ -1614,13 +1654,25 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
               senderUserId: senderId,
               conversationId: widget.conversationId,
             );
+            if (content.trim().startsWith('{')) {
+              final parsed = jsonDecode(content);
+              if (parsed is Map && (parsed['encryptedMedia'] == true || parsed['mediaUrl'] != null)) {
+                rawMsg['mediaUrl'] = parsed['mediaUrl']?.toString() ?? rawMsg['mediaUrl'];
+                rawMsg['mediaType'] = parsed['mediaType']?.toString() ?? rawMsg['mediaType'];
+                rawMsg['mediaKey'] = parsed['mediaKey']?.toString() ?? rawMsg['mediaKey'];
+                rawMsg['nonce'] = parsed['nonce']?.toString() ?? rawMsg['nonce'];
+                rawMsg['isE2EEMedia'] = parsed['encryptedMedia'] == true || (parsed['mediaKey'] != null && parsed['nonce'] != null);
+                content = parsed['caption']?.toString() ?? '';
+              }
+            }
           } catch (_) {}
         }
       }
       rawMsg['content'] = content;
-      final msg = Message.fromJson(rawMsg);
+      var msg = Message.fromJson(rawMsg);
 
       if (!mounted) return;
+      _lastRawMessagesBody = null;
       setState(() {
         final incomingTempId = (data['tempId'] ?? rawMsg['tempId'])?.toString();
 
@@ -1636,8 +1688,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                 return true;
               }
             }
-            // Text message match by content and sender, or sender's pending message
-            if (m.senderId == msg.senderId && (m.content == msg.content || m.isPending)) {
+            // Text message match by content and sender
+            if (m.senderId == msg.senderId && m.content == msg.content) {
               return true;
             }
           }
@@ -1645,7 +1697,44 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
         });
 
         if (tempIndex != -1) {
+          final existing = _messages[tempIndex];
+          msg = Message(
+            id: msg.id,
+            content: msg.content,
+            senderId: msg.senderId,
+            conversationId: msg.conversationId,
+            parentMessageId: msg.parentMessageId,
+            isEdited: msg.isEdited,
+            isDeleted: msg.isDeleted,
+            isForwarded: msg.isForwarded,
+            mediaUrl: msg.mediaUrl ?? existing.mediaUrl,
+            mediaType: msg.mediaType ?? existing.mediaType,
+            isViewOnce: msg.isViewOnce || existing.isViewOnce,
+            isViewed: msg.isViewed || existing.isViewed,
+            latitude: msg.latitude ?? existing.latitude,
+            longitude: msg.longitude ?? existing.longitude,
+            locationTitle: msg.locationTitle ?? existing.locationTitle,
+            isLiveLocation: msg.isLiveLocation,
+            liveExpiresAt: msg.liveExpiresAt,
+            isLiveEnded: msg.isLiveEnded,
+            receipts: msg.receipts ?? existing.receipts,
+            reactions: msg.reactions ?? existing.reactions,
+            createdAt: msg.createdAt,
+            parentMessage: msg.parentMessage ?? existing.parentMessage,
+            sender: msg.sender ?? existing.sender,
+            isPending: false,
+            isPinned: msg.isPinned,
+            mediaKey: msg.mediaKey ?? existing.mediaKey,
+            nonce: msg.nonce ?? existing.nonce,
+            isE2EEMedia: msg.isE2EEMedia || existing.isE2EEMedia,
+            fileSize: msg.fileSize ?? existing.fileSize,
+            fileName: msg.fileName ?? existing.fileName,
+            thumbnail: msg.thumbnail ?? existing.thumbnail,
+          );
           _messages[tempIndex] = msg;
+          if (incomingTempId != null && incomingTempId.isNotEmpty) {
+            _messages.removeWhere((m) => m.id == incomingTempId && m.id != msg.id);
+          }
         } else if (!_messages.any((m) => m.id == msg.id)) {
           _messages.add(msg);
         }
@@ -2113,11 +2202,34 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
         final decryptedList = await _decryptMessageList(rawList);
 
         if (mounted) {
-          // Keep any still-pending optimistic temp messages not yet persisted
-          final pendingTemps = _messages.where((m) => m.id.startsWith('temp-')).toList();
-          final mergedList = pendingTemps.isNotEmpty
+          final sockSvc = _cachedAuthProvider?.socketService;
+          // Keep ONLY still-inflight optimistic temp messages not yet returned from server
+          final pendingTemps = _messages.where((m) {
+            if (!m.id.startsWith('temp')) return false;
+            if (sockSvc != null && sockSvc.isTempIdConfirmed(m.id)) return false;
+            final alreadyConfirmed = decryptedList.any((fm) {
+              if (fm.senderId != m.senderId) return false;
+              if (fm.mediaUrl != null && fm.mediaUrl!.isNotEmpty && m.mediaUrl != null && m.mediaUrl!.isNotEmpty) {
+                final fmTail = fm.mediaUrl!.split('/').last;
+                final mTail = m.mediaUrl!.split('/').last;
+                if (fm.mediaUrl == m.mediaUrl || fmTail == mTail) return true;
+              }
+              return fm.content == m.content &&
+                  fm.createdAt.difference(m.createdAt).inSeconds.abs() < 120;
+            });
+            return !alreadyConfirmed;
+          }).toList();
+
+          final combined = pendingTemps.isNotEmpty
               ? [...decryptedList, ...pendingTemps]
               : decryptedList;
+          final seenIds = <String>{};
+          final mergedList = <Message>[];
+          for (final item in combined) {
+            if (seenIds.add(item.id)) {
+              mergedList.add(item);
+            }
+          }
 
           final previousCount = _messages.length;
           // Compare against current messages (including receipts for double/blue ticks!)

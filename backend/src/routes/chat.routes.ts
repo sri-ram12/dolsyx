@@ -139,12 +139,19 @@ const handleFilesResponse = (req: any, res: any) => {
     }
 
     const getCleanUrl = (f: any): string => {
-      if (f.path && (f.path.startsWith("http://") || f.path.startsWith("https://"))) {
-        return f.path;
+      const normalizeCloudinaryUrl = (raw: string): string =>
+        raw.startsWith("http://res.cloudinary.com/")
+          ? raw.replace(/^http:\/\//, "https://")
+          : raw;
+
+      if (f.secure_url && typeof f.secure_url === "string") {
+        return normalizeCloudinaryUrl(f.secure_url);
       }
-      if (f.secure_url) return f.secure_url;
+      if (f.path && (f.path.startsWith("http://") || f.path.startsWith("https://"))) {
+        return normalizeCloudinaryUrl(f.path);
+      }
       if (f.url && typeof f.url === "string" && (f.url.startsWith("http://") || f.url.startsWith("https://") || f.url.startsWith("/uploads/"))) {
-        return f.url;
+        return normalizeCloudinaryUrl(f.url);
       }
       if (f.filename && f.filename !== "undefined") {
         return `/uploads/${f.filename}`;

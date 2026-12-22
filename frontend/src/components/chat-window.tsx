@@ -655,6 +655,7 @@ export default function ChatWindow({
   const inputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const confirmedTempIdsRef = useRef<Set<string>>(new Set());
 
   // File Upload State
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -757,7 +758,15 @@ export default function ChatWindow({
       parentMessageId?: string | null;
       isViewOnce?: boolean;
     },
-    plainCaptionOrText?: string
+    plainCaptionOrText?: string,
+    optimisticExtras?: {
+      mediaKey?: string;
+      nonce?: string;
+      isE2EEMedia?: boolean;
+      mediaUrl?: string;
+      mediaType?: string;
+      isViewOnce?: boolean;
+    }
   ) => {
     if (socket && socket.connected) {
       socket.emit("send_message", payload);
@@ -775,23 +784,42 @@ export default function ChatWindow({
       });
       if (res.ok) {
         const created = await res.json();
-        const confirmedMsg = {
+        if (payload.tempId) {
+          confirmedTempIdsRef.current.add(payload.tempId);
+        }
+        const confirmedMsg: any = {
           ...created,
           content: plainCaptionOrText ?? created.content,
+          mediaUrl: optimisticExtras?.mediaUrl || created.mediaUrl,
+          mediaType: optimisticExtras?.mediaType || created.mediaType,
+          isViewOnce: optimisticExtras?.isViewOnce ?? created.isViewOnce ?? false,
+          ...(optimisticExtras?.mediaKey ? { mediaKey: optimisticExtras.mediaKey } : {}),
+          ...(optimisticExtras?.nonce ? { nonce: optimisticExtras.nonce } : {}),
+          ...(optimisticExtras?.isE2EEMedia !== undefined ? { isE2EEMedia: optimisticExtras.isE2EEMedia } : {}),
         };
         if (chat && payload.conversationId === chat.id) {
           setMessages((prev) => {
-            if (prev.some((m) => m.id === confirmedMsg.id)) return prev;
+            if (prev.some((m) => m.id === confirmedMsg.id)) {
+              return prev.filter((m) => !(payload.tempId && m.id === payload.tempId));
+            }
             const tempIdx = prev.findIndex(
               (m) =>
                 (payload.tempId && m.id === payload.tempId) ||
-                (m.id.startsWith("temp-") &&
-                  m.content === confirmedMsg.content &&
-                  m.mediaUrl === confirmedMsg.mediaUrl)
+                ((m.id.startsWith("temp-") || m.id.startsWith("temp_")) &&
+                  m.senderId === confirmedMsg.senderId &&
+                  (m.mediaUrl && confirmedMsg.mediaUrl
+                    ? m.mediaUrl === confirmedMsg.mediaUrl
+                    : m.content === confirmedMsg.content))
             );
             if (tempIdx !== -1) {
+              const existingTemp: any = prev[tempIdx];
               const updated = [...prev];
-              updated[tempIdx] = confirmedMsg;
+              updated[tempIdx] = {
+                ...confirmedMsg,
+                mediaKey: confirmedMsg.mediaKey || existingTemp.mediaKey,
+                nonce: confirmedMsg.nonce || existingTemp.nonce,
+                isE2EEMedia: confirmedMsg.isE2EEMedia ?? existingTemp.isE2EEMedia,
+              };
               return updated;
             }
             return [...prev, confirmedMsg];
@@ -971,6 +999,7 @@ export default function ChatWindow({
   // Fetch message history on chat select
   useEffect(() => {
     if (!chat || !token) return;
+    confirmedTempIdsRef.current.clear();
     let lastRawBody = "";
 
     const fetchMessages = async () => {
@@ -1030,8 +1059,17 @@ export default function ChatWindow({
           }));
 
           setMessages((prev) => {
-            // Preserve any in-flight optimistic temp messages not yet returned
-            const pendingTemps = prev.filter((m) => m.id.startsWith("temp-"));
+            // Preserve only truly in-flight optimistic temp messages not yet returned from DB
+            const pendingTemps = prev.filter((m: any) => {
+              if (!m.id.startsWith("temp-") && !m.id.startsWith("temp_")) return false;
+              if (confirmedTempIdsRef.current.has(m.id)) return false;
+              const alreadyInServer = finalMessages.some((fm: any) =>
+                fm.senderId === m.senderId &&
+                (fm.mediaUrl && m.mediaUrl ? fm.mediaUrl === m.mediaUrl : fm.content === m.content) &&
+                Math.abs(new Date(fm.createdAt).getTime() - new Date(m.createdAt).getTime()) < 120000
+              );
+              return !alreadyInServer;
+            });
             const merged = pendingTemps.length > 0 ? [...finalMessages, ...pendingTemps] : finalMessages;
             const prevSig = prev.map((m: any) => `${m.id}:${m.content}:${(m.receipts || []).map((r: any) => r.status).join(",")}:${(m.reactions || []).length}:${m.isDeleted}`).join("|");
             const nextSig = merged.map((m: any) => `${m.id}:${m.content}:${(m.receipts || []).map((r: any) => r.status).join(",")}:${(m.reactions || []).length}:${m.isDeleted}`).join("|");
@@ -1212,11 +1250,7 @@ export default function ChatWindow({
 
     const handleNewMessage = async (data: { message: Message; conversationId: string }) => {
       if (data.conversationId === chat.id) {
-        let msg = data.message;
-        // Avoid duplicate decryption if message ID already exists
-        if (msg.id && messages.some(m => m.id === msg.id)) {
-          return;
-        }
+        let msg: any = data.message;
 
         if (msg.content && msg.content.startsWith("{")) {
           try {
@@ -1235,7 +1269,7 @@ export default function ChatWindow({
                     mediaKey: parsedMedia.mediaKey,
                     nonce: parsedMedia.nonce,
                     isE2EEMedia: parsedMedia.encryptedMedia === true || !!(parsedMedia.mediaKey && parsedMedia.nonce),
-                  } as any;
+                  };
                 } else {
                   msg = { ...msg, content: plaintext };
                 }
@@ -1249,20 +1283,31 @@ export default function ChatWindow({
         }
 
         const incomingTempId = (data as any)?.tempId || (data as any)?.message?.tempId;
+        if (incomingTempId) {
+          confirmedTempIdsRef.current.add(incomingTempId);
+        }
 
         setMessages((prev) => {
-          if (prev.some(m => m.id === msg.id)) return prev;
-          
+          if (prev.some(m => m.id === msg.id)) {
+            return incomingTempId ? prev.filter(m => m.id !== incomingTempId) : prev;
+          }
+
           if (msg.senderId === user?.id) {
-            const tempIndex = prev.findIndex(m => 
+            const tempIndex = prev.findIndex((m: any) =>
               (incomingTempId && m.id === incomingTempId) ||
-              (m.id.startsWith("temp-") && 
-              m.content === msg.content && 
-              m.mediaUrl === msg.mediaUrl)
+              ((m.id.startsWith("temp-") || m.id.startsWith("temp_")) &&
+                (m.mediaUrl && msg.mediaUrl ? m.mediaUrl === msg.mediaUrl : m.content === msg.content))
             );
             if (tempIndex !== -1) {
+              const existingTemp: any = prev[tempIndex];
+              confirmedTempIdsRef.current.add(existingTemp.id);
               const newMessages = [...prev];
-              newMessages[tempIndex] = msg;
+              newMessages[tempIndex] = {
+                ...msg,
+                mediaKey: msg.mediaKey || existingTemp.mediaKey,
+                nonce: msg.nonce || existingTemp.nonce,
+                isE2EEMedia: msg.isE2EEMedia ?? existingTemp.isE2EEMedia,
+              };
               return newMessages;
             }
           }
@@ -1838,9 +1883,106 @@ export default function ChatWindow({
     });
   };
 
+  /**
+   * Encrypts media bytes client-side (AES-256-GCM) when WebCrypto is available,
+   * then uploads via direct pre-signed Cloudinary URL (bypassing serverless size caps)
+   * with fallback to /api/chats/upload.
+   */
+  const uploadEncryptedMediaFile = async (sourceFile: File): Promise<{
+    uploadedFileUrl: string;
+    uploadedFileType: string;
+    encryptedMedia: boolean;
+    mediaKey?: string;
+    nonce?: string;
+  } | null> => {
+    let fileToUpload: File = sourceFile;
+    let encryptedMedia = false;
+    let mediaKey: string | undefined;
+    let nonce: string | undefined;
+
+    try {
+      const rawBuffer = await sourceFile.arrayBuffer();
+      const encrypted = await encryptFileBytes(rawBuffer);
+      const encName = `${(sourceFile.name || "media").replace(/[^\w.\-]/g, "_")}.enc`;
+      fileToUpload = new File([encrypted.encryptedBuffer], encName, {
+        type: "application/octet-stream",
+        lastModified: Date.now(),
+      });
+      encryptedMedia = true;
+      mediaKey = encrypted.mediaKeyB64;
+      nonce = encrypted.nonceB64;
+    } catch (encErr) {
+      console.warn("[Upload] WebCrypto E2EE file encryption bypassed, uploading raw media:", encErr);
+    }
+
+    const normalizeCloudUrl = (rawUrl: string) =>
+      rawUrl && rawUrl.startsWith("http://res.cloudinary.com/")
+        ? rawUrl.replace(/^http:\/\//, "https://")
+        : rawUrl;
+
+    let uploadedFileUrl = "";
+    let directUploaded = false;
+
+    // 1. Try direct pre-signed cloud storage upload first (Zero backend RAM/size limit)
+    try {
+      const signRes = await fetch(`${API_URL}/api/chats/upload/sign`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (signRes.ok) {
+        const signData = await signRes.json();
+        if (signData.directUploadAvailable && signData.uploadUrl) {
+          const cloudFormData = new FormData();
+          cloudFormData.append("file", fileToUpload);
+          cloudFormData.append("api_key", signData.apiKey);
+          cloudFormData.append("timestamp", String(signData.timestamp));
+          cloudFormData.append("signature", signData.signature);
+          cloudFormData.append("folder", signData.folder);
+
+          const cloudRes = await fetch(signData.uploadUrl, {
+            method: "POST",
+            body: cloudFormData,
+          });
+          if (cloudRes.ok) {
+            const cloudJson = await cloudRes.json();
+            uploadedFileUrl = normalizeCloudUrl(cloudJson.secure_url || cloudJson.url || "");
+            directUploaded = Boolean(uploadedFileUrl);
+          }
+        }
+      }
+    } catch (cloudErr) {
+      console.warn("[Upload] Direct cloud upload bypassed, falling back to backend stream:", cloudErr);
+    }
+
+    // 2. Fallback to standard backend upload
+    if (!directUploaded) {
+      const formData = new FormData();
+      formData.append("file", fileToUpload);
+      const res = await fetch(`${API_URL}/api/chats/upload`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
+
+      if (!res.ok) {
+        return null;
+      }
+      const data = await res.json();
+      uploadedFileUrl = normalizeCloudUrl(data.fileUrl || data.url || "");
+    }
+
+    if (!uploadedFileUrl) return null;
+    return {
+      uploadedFileUrl,
+      uploadedFileType: sourceFile.type,
+      encryptedMedia,
+      mediaKey,
+      nonce,
+    };
+  };
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const rawFile = e.target.files?.[0];
-    if (!rawFile || !socket || !chat || !token) return;
+    if (!rawFile || !chat || !token) return;
 
     // Photos and videos open WhatsApp-style interactive preview with (1) View-Once toggle
     if (rawFile.type.startsWith("image/") || rawFile.type.startsWith("video/")) {
@@ -1859,108 +2001,67 @@ export default function ChatWindow({
     setIsUploadingFile(true);
 
     try {
-      let uploadedFileUrl = "";
-      let uploadedFileType = rawFile.type;
-      let directUploaded = false;
+      const uploaded = await uploadEncryptedMediaFile(rawFile);
+      if (!uploaded) {
+        toast("File upload failed. Please try again.", "error");
+        return;
+      }
 
-      // 1. Try direct pre-signed cloud storage upload first (Zero backend RAM/CPU buffering)
+      let mediaType: "IMAGE" | "VIDEO" | "FILE" | "AUDIO" = "FILE";
+      if (uploaded.uploadedFileType.startsWith("audio/")) mediaType = "AUDIO";
+
+      const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const optimisticMsg: any = {
+        id: tempId,
+        content: "",
+        senderId: user?.id || "",
+        conversationId: chat.id,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        parentMessageId: null,
+        parentMessage: null,
+        mediaUrl: uploaded.uploadedFileUrl,
+        mediaType: mediaType,
+        isE2EEMedia: uploaded.encryptedMedia,
+        mediaKey: uploaded.mediaKey,
+        nonce: uploaded.nonce,
+        sender: user ? {
+          id: user.id,
+          username: user.username,
+          avatarUrl: user.avatarUrl
+        } : null,
+        receipts: []
+      };
+
+      setMessages(prev => [...prev, optimisticMsg]);
+
+      const mediaPayload = JSON.stringify({
+        encryptedMedia: uploaded.encryptedMedia,
+        mediaUrl: uploaded.uploadedFileUrl,
+        mediaType,
+        ...(uploaded.mediaKey ? { mediaKey: uploaded.mediaKey } : {}),
+        ...(uploaded.nonce ? { nonce: uploaded.nonce } : {}),
+        caption: "",
+      });
+      let encryptedContent = mediaPayload;
       try {
-        const signRes = await fetch(`${API_URL}/api/chats/upload/sign`, {
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        if (signRes.ok) {
-          const signData = await signRes.json();
-          if (signData.directUploadAvailable && signData.uploadUrl) {
-            const cloudFormData = new FormData();
-            cloudFormData.append("file", rawFile);
-            cloudFormData.append("api_key", signData.apiKey);
-            cloudFormData.append("timestamp", String(signData.timestamp));
-            cloudFormData.append("signature", signData.signature);
-            cloudFormData.append("folder", signData.folder);
+        encryptedContent = await encryptConversationPayload(chat.id, mediaPayload);
+      } catch (_) {}
 
-            const cloudRes = await fetch(signData.uploadUrl, {
-              method: "POST",
-              body: cloudFormData,
-            });
-            if (cloudRes.ok) {
-              const cloudJson = await cloudRes.json();
-              uploadedFileUrl = cloudJson.secure_url || cloudJson.url;
-              uploadedFileType = rawFile.type;
-              directUploaded = true;
-            }
-          }
-        }
-      } catch (cloudErr) {
-        console.warn("[Upload] Direct cloud upload bypassed, falling back to backend stream:", cloudErr);
-      }
-
-      // 2. Fallback to standard backend upload if direct upload was unavailable or failed
-      if (!directUploaded) {
-        const formData = new FormData();
-        formData.append("file", rawFile);
-        const res = await fetch(`${API_URL}/api/chats/upload`, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-          body: formData,
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          uploadedFileUrl = data.fileUrl || data.url;
-          uploadedFileType = data.fileType || rawFile.type;
-        } else {
-          toast("File upload failed. Please try again.", "error");
-          return;
-        }
-      }
-
-      if (uploadedFileUrl) {
-        let mediaType: "IMAGE" | "VIDEO" | "FILE" | "AUDIO" = "FILE";
-        if (uploadedFileType.startsWith("audio/")) mediaType = "AUDIO";
-
-        const tempId = `temp-${Date.now()}`;
-        const optimisticMsg: any = {
-          id: tempId,
-          content: "",
-          senderId: user?.id || "",
-          conversationId: chat.id,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-          parentMessageId: null,
-          parentMessage: null,
-          mediaUrl: uploadedFileUrl,
-          mediaType: mediaType,
-          sender: user ? {
-            id: user.id,
-            username: user.username,
-            avatarUrl: user.avatarUrl
-          } : null,
-          receipts: []
-        };
-        
-        setMessages(prev => [...prev, optimisticMsg]);
-
-        // Store relative path and broadcast E2EE media envelope
-        const mediaPayload = JSON.stringify({
-          encryptedMedia: false,
-          mediaUrl: uploadedFileUrl,
-          mediaType,
-          caption: "",
-        });
-        let encryptedContent = mediaPayload;
-        try {
-          encryptedContent = await encryptConversationPayload(chat.id, mediaPayload);
-        } catch (_) {}
-
-        await sendMessageWithFallback({
-          conversationId: chat.id,
-          content: encryptedContent,
-          mediaUrl: uploadedFileUrl,
-          mediaType,
-        }, "");
-      }
+      await sendMessageWithFallback({
+        tempId,
+        id: tempId,
+        conversationId: chat.id,
+        content: encryptedContent,
+        mediaUrl: uploaded.uploadedFileUrl,
+        mediaType,
+      }, "", {
+        mediaKey: uploaded.mediaKey,
+        nonce: uploaded.nonce,
+        isE2EEMedia: uploaded.encryptedMedia,
+        mediaUrl: uploaded.uploadedFileUrl,
+        mediaType,
+      });
     } catch (err) {
       console.error("Upload error:", err);
       toast("Error uploading file.", "error");
@@ -1971,118 +2072,78 @@ export default function ChatWindow({
   };
 
   const sendPendingMediaUpload = async () => {
-    if (!pendingMediaUpload || !chat || !token) return;
+    if (!pendingMediaUpload || !chat || !token || isUploadingFile) return;
     const { file: rawFile, isViewOnce, caption, type: mediaType } = pendingMediaUpload;
-    
+
     if (pendingMediaUpload.previewUrl) URL.revokeObjectURL(pendingMediaUpload.previewUrl);
     setPendingMediaUpload(null);
     setIsUploadingFile(true);
 
     try {
       const selectedFile = rawFile.type.startsWith("image/") ? await compressImageClientSide(rawFile) : rawFile;
-      let uploadedFileUrl = "";
-      let uploadedFileType = selectedFile.type;
-      let directUploaded = false;
+      const uploaded = await uploadEncryptedMediaFile(selectedFile);
+      if (!uploaded) {
+        toast("File upload failed. Please try again.", "error");
+        return;
+      }
 
-      // 1. Try direct pre-signed cloud storage upload first
+      const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const optimisticMsg: any = {
+        id: tempId,
+        content: caption || "",
+        senderId: user?.id || "",
+        conversationId: chat.id,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        parentMessageId: null,
+        parentMessage: null,
+        mediaUrl: uploaded.uploadedFileUrl,
+        mediaType: mediaType,
+        isViewOnce: isViewOnce,
+        isViewed: false,
+        isE2EEMedia: uploaded.encryptedMedia,
+        mediaKey: uploaded.mediaKey,
+        nonce: uploaded.nonce,
+        sender: user ? {
+          id: user.id,
+          username: user.username,
+          avatarUrl: user.avatarUrl
+        } : null,
+        receipts: []
+      };
+
+      setMessages(prev => [...prev, optimisticMsg]);
+
+      const mediaPayload = JSON.stringify({
+        encryptedMedia: uploaded.encryptedMedia,
+        mediaUrl: uploaded.uploadedFileUrl,
+        mediaType,
+        isViewOnce: isViewOnce,
+        ...(uploaded.mediaKey ? { mediaKey: uploaded.mediaKey } : {}),
+        ...(uploaded.nonce ? { nonce: uploaded.nonce } : {}),
+        caption: caption || "",
+      });
+      let encryptedContent = mediaPayload;
       try {
-        const signRes = await fetch(`${API_URL}/api/chats/upload/sign`, {
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        if (signRes.ok) {
-          const signData = await signRes.json();
-          if (signData.directUploadAvailable && signData.uploadUrl) {
-            const cloudFormData = new FormData();
-            cloudFormData.append("file", selectedFile);
-            cloudFormData.append("api_key", signData.apiKey);
-            cloudFormData.append("timestamp", String(signData.timestamp));
-            cloudFormData.append("signature", signData.signature);
-            cloudFormData.append("folder", signData.folder);
+        encryptedContent = await encryptConversationPayload(chat.id, mediaPayload);
+      } catch (_) {}
 
-            const cloudRes = await fetch(signData.uploadUrl, {
-              method: "POST",
-              body: cloudFormData,
-            });
-            if (cloudRes.ok) {
-              const cloudJson = await cloudRes.json();
-              uploadedFileUrl = cloudJson.secure_url || cloudJson.url;
-              uploadedFileType = selectedFile.type;
-              directUploaded = true;
-            }
-          }
-        }
-      } catch (cloudErr) {
-        console.warn("[Upload] Direct cloud upload bypassed, falling back to backend stream:", cloudErr);
-      }
-
-      // 2. Fallback to standard backend upload
-      if (!directUploaded) {
-        const formData = new FormData();
-        formData.append("file", selectedFile);
-        const res = await fetch(`${API_URL}/api/chats/upload`, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-          body: formData,
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          uploadedFileUrl = data.fileUrl || data.url;
-          uploadedFileType = data.fileType || selectedFile.type;
-        } else {
-          toast("File upload failed. Please try again.", "error");
-          return;
-        }
-      }
-
-      if (uploadedFileUrl) {
-        const tempId = `temp-${Date.now()}`;
-        const optimisticMsg: any = {
-          id: tempId,
-          content: caption || "",
-          senderId: user?.id || "",
-          conversationId: chat.id,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-          parentMessageId: null,
-          parentMessage: null,
-          mediaUrl: uploadedFileUrl,
-          mediaType: mediaType,
-          isViewOnce: isViewOnce,
-          isViewed: false,
-          sender: user ? {
-            id: user.id,
-            username: user.username,
-            avatarUrl: user.avatarUrl
-          } : null,
-          receipts: []
-        };
-        
-        setMessages(prev => [...prev, optimisticMsg]);
-
-        // Broadcast E2EE media envelope with View-Once metadata
-        const mediaPayload = JSON.stringify({
-          encryptedMedia: false,
-          mediaUrl: uploadedFileUrl,
-          mediaType,
-          isViewOnce: isViewOnce,
-          caption: caption || "",
-        });
-        let encryptedContent = mediaPayload;
-        try {
-          encryptedContent = await encryptConversationPayload(chat.id, mediaPayload);
-        } catch (_) {}
-
-        await sendMessageWithFallback({
-          conversationId: chat.id,
-          content: encryptedContent,
-          mediaUrl: uploadedFileUrl,
-          mediaType,
-          isViewOnce: isViewOnce,
-        }, caption || "");
-      }
+      await sendMessageWithFallback({
+        tempId,
+        id: tempId,
+        conversationId: chat.id,
+        content: encryptedContent,
+        mediaUrl: uploaded.uploadedFileUrl,
+        mediaType,
+        isViewOnce: isViewOnce,
+      }, caption || "", {
+        mediaKey: uploaded.mediaKey,
+        nonce: uploaded.nonce,
+        isE2EEMedia: uploaded.encryptedMedia,
+        mediaUrl: uploaded.uploadedFileUrl,
+        mediaType,
+        isViewOnce,
+      });
     } catch (err) {
       console.error("Upload error:", err);
       toast("Error uploading file.", "error");
@@ -2094,41 +2155,68 @@ export default function ChatWindow({
 
   const uploadMediaData = async (blob: Blob, fileType: "IMAGE" | "AUDIO") => {
     if (!chat || !token) return;
-    const formData = new FormData();
     const ext = fileType === "IMAGE" ? "png" : "webm";
-    const filename = `capture_${Date.now()}.${ext}`;
-    formData.append("file", blob, filename);
+    const mime = fileType === "IMAGE" ? "image/png" : "audio/webm";
+    const captureFile = new File([blob], `capture_${Date.now()}.${ext}`, { type: mime });
 
     try {
-      const res = await fetch(`${API_URL}/api/chats/upload`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-        body: formData,
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        // Store relative path and broadcast E2EE media envelope
-        const mediaPayload = JSON.stringify({
-          encryptedMedia: false,
-          mediaUrl: data.fileUrl,
-          mediaType: fileType,
-          caption: "",
-        });
-        let encryptedContent = mediaPayload;
-        try {
-          encryptedContent = await encryptConversationPayload(chat.id, mediaPayload);
-        } catch (_) {}
-
-        await sendMessageWithFallback({
-          conversationId: chat.id,
-          content: encryptedContent,
-          mediaUrl: data.fileUrl,
-          mediaType: fileType,
-        }, "");
-      } else {
+      const uploaded = await uploadEncryptedMediaFile(captureFile);
+      if (!uploaded) {
         toast(`${fileType} upload failed.`, "error");
+        return;
       }
+
+      const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const optimisticMsg: any = {
+        id: tempId,
+        content: "",
+        senderId: user?.id || "",
+        conversationId: chat.id,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        parentMessageId: null,
+        parentMessage: null,
+        mediaUrl: uploaded.uploadedFileUrl,
+        mediaType: fileType,
+        isE2EEMedia: uploaded.encryptedMedia,
+        mediaKey: uploaded.mediaKey,
+        nonce: uploaded.nonce,
+        sender: user ? {
+          id: user.id,
+          username: user.username,
+          avatarUrl: user.avatarUrl
+        } : null,
+        receipts: []
+      };
+      setMessages(prev => [...prev, optimisticMsg]);
+
+      const mediaPayload = JSON.stringify({
+        encryptedMedia: uploaded.encryptedMedia,
+        mediaUrl: uploaded.uploadedFileUrl,
+        mediaType: fileType,
+        ...(uploaded.mediaKey ? { mediaKey: uploaded.mediaKey } : {}),
+        ...(uploaded.nonce ? { nonce: uploaded.nonce } : {}),
+        caption: "",
+      });
+      let encryptedContent = mediaPayload;
+      try {
+        encryptedContent = await encryptConversationPayload(chat.id, mediaPayload);
+      } catch (_) {}
+
+      await sendMessageWithFallback({
+        tempId,
+        id: tempId,
+        conversationId: chat.id,
+        content: encryptedContent,
+        mediaUrl: uploaded.uploadedFileUrl,
+        mediaType: fileType,
+      }, "", {
+        mediaKey: uploaded.mediaKey,
+        nonce: uploaded.nonce,
+        isE2EEMedia: uploaded.encryptedMedia,
+        mediaUrl: uploaded.uploadedFileUrl,
+        mediaType: fileType,
+      });
     } catch (err) {
       console.error(`${fileType} upload error:`, err);
       toast(`Error uploading ${fileType.toLowerCase()}.`, "error");

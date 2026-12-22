@@ -14,6 +14,9 @@ class ApiService {
 
   static String getMediaUrl(String? path) {
     if (path == null || path.isEmpty) return '';
+    if (path.startsWith('http://res.cloudinary.com/')) {
+      return path.replaceFirst('http://', 'https://');
+    }
     if (path.startsWith('http://') || path.startsWith('https://') || path.startsWith('blob:')) {
       return path;
     }
@@ -271,7 +274,50 @@ class ApiService {
         return null;
       }
 
-      // 1. Primary: POST to /chats/upload with timeout
+      // 0. Direct pre-signed Cloudinary upload (bypasses Vercel 4.5MB Serverless payload limit for photos/videos)
+      try {
+        final signRes = await _client
+            .get(Uri.parse('$baseUrl/chats/upload/sign'), headers: {'Authorization': 'Bearer $token'})
+            .timeout(const Duration(seconds: 12));
+        if (signRes.statusCode == 200) {
+          final signData = jsonDecode(signRes.body);
+          if (signData is Map &&
+              signData['directUploadAvailable'] == true &&
+              signData['uploadUrl'] != null) {
+            final cloudReq = http.MultipartRequest('POST', Uri.parse(signData['uploadUrl'].toString()));
+            cloudReq.fields['api_key'] = signData['apiKey'].toString();
+            cloudReq.fields['timestamp'] = signData['timestamp'].toString();
+            cloudReq.fields['signature'] = signData['signature'].toString();
+            cloudReq.fields['folder'] = signData['folder'].toString();
+            cloudReq.files.add(await http.MultipartFile.fromPath('file', filePath));
+
+            final cloudStream = await _client.send(cloudReq).timeout(const Duration(seconds: 120));
+            final cloudRes = await http.Response.fromStream(cloudStream);
+            if (cloudRes.statusCode == 200 || cloudRes.statusCode == 201) {
+              final cloudJson = jsonDecode(cloudRes.body);
+              if (cloudJson is Map) {
+                var secureUrl = (cloudJson['secure_url'] ?? cloudJson['url'] ?? '').toString();
+                if (secureUrl.startsWith('http://res.cloudinary.com/')) {
+                  secureUrl = secureUrl.replaceFirst('http://', 'https://');
+                }
+                if (secureUrl.isNotEmpty) {
+                  return {
+                    'fileUrl': secureUrl,
+                    'url': secureUrl,
+                    'fileType': cloudJson['resource_type']?.toString() ?? 'application/octet-stream',
+                  };
+                }
+              }
+            } else {
+              print('Direct Cloudinary upload returned HTTP ${cloudRes.statusCode}: ${cloudRes.body}');
+            }
+          }
+        }
+      } catch (e) {
+        print('Direct Cloudinary upload bypassed ($e), falling back to backend /chats/upload...');
+      }
+
+      // 1. Primary backend fallback: POST to /chats/upload with timeout
       try {
         final request = http.MultipartRequest('POST', Uri.parse('$baseUrl/chats/upload'));
         request.headers['Authorization'] = 'Bearer $token';
@@ -283,6 +329,12 @@ class ApiService {
         if (response.statusCode == 200 || response.statusCode == 201) {
           final decoded = jsonDecode(response.body);
           if (decoded is Map<String, dynamic>) {
+            final rawUrl = (decoded['fileUrl'] ?? decoded['url'] ?? '').toString();
+            if (rawUrl.startsWith('http://res.cloudinary.com/')) {
+              final httpsUrl = rawUrl.replaceFirst('http://', 'https://');
+              decoded['fileUrl'] = httpsUrl;
+              decoded['url'] = httpsUrl;
+            }
             return decoded;
           }
         } else {
@@ -304,6 +356,12 @@ class ApiService {
         if (fallbackResponse.statusCode == 200 || fallbackResponse.statusCode == 201) {
           final decoded = jsonDecode(fallbackResponse.body);
           if (decoded is Map<String, dynamic>) {
+            final rawUrl = (decoded['fileUrl'] ?? decoded['url'] ?? '').toString();
+            if (rawUrl.startsWith('http://res.cloudinary.com/')) {
+              final httpsUrl = rawUrl.replaceFirst('http://', 'https://');
+              decoded['fileUrl'] = httpsUrl;
+              decoded['url'] = httpsUrl;
+            }
             return decoded;
           }
         } else {

@@ -1379,6 +1379,9 @@ export const editMessage = async (req: AuthRequest, res: Response): Promise<void
  * REST fallback for sending messages (enables full E2EE messaging on serverless hosts like Vercel
  * where WebSocket upgrades are unavailable, while also broadcasting via Socket.IO when active).
  */
+// Short-lived per-instance idempotency cache for retried REST message dispatches sharing a tempId
+const restTempMessageCache = new Map<string, { payload: any; createdAt: number }>();
+
 export const sendMessageRest = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const senderId = req.user!.id;
@@ -1402,6 +1405,15 @@ export const sendMessageRest = async (req: AuthRequest, res: Response): Promise<
     if (!conversationId) {
       res.status(400).json({ message: "conversationId is required" });
       return;
+    }
+
+    const tempCacheKey = typeof tempId === "string" && tempId.length > 0 ? `${senderId}:${conversationId}:${tempId}` : null;
+    if (tempCacheKey) {
+      const existing = restTempMessageCache.get(tempCacheKey);
+      if (existing && Date.now() - existing.createdAt < 300_000) {
+        res.status(200).json(existing.payload);
+        return;
+      }
     }
 
     const participants = await prisma.participant.findMany({
@@ -1503,10 +1515,19 @@ export const sendMessageRest = async (req: AuthRequest, res: Response): Promise<
       )
       .catch(() => {});
 
-    res.status(201).json({
+    const responsePayload = {
       ...createdMessage,
       ...(tempId ? { tempId } : {}),
-    });
+    };
+    if (tempCacheKey) {
+      restTempMessageCache.set(tempCacheKey, { payload: responsePayload, createdAt: Date.now() });
+      if (restTempMessageCache.size > 500) {
+        const oldestKey = restTempMessageCache.keys().next().value;
+        if (oldestKey) restTempMessageCache.delete(oldestKey);
+      }
+    }
+
+    res.status(201).json(responsePayload);
   } catch (error) {
     console.error("Send message REST error:", error);
     res.status(500).json({ message: "Failed to send message" });

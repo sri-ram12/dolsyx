@@ -53,6 +53,11 @@ class SocketService {
   final StreamController<Set<String>> onlineUsersStream = StreamController<Set<String>>.broadcast();
   final StreamController<Map<String, dynamic>> typingUpdates = StreamController<Map<String, dynamic>>.broadcast();
   final Set<String> _recentMessageIds = {};
+  final Set<String> _inFlightTempIds = {};
+  final Map<String, String> _confirmedTempToServerId = {};
+
+  bool isTempIdConfirmed(String tempId) => _confirmedTempToServerId.containsKey(tempId);
+  String? getConfirmedIdForTemp(String tempId) => _confirmedTempToServerId[tempId];
 
   String? _currentUserId;
   String? _activeConversationId;
@@ -439,6 +444,10 @@ class SocketService {
       if (queueStr != null && queueStr.isNotEmpty) {
         final List<dynamic> queue = jsonDecode(queueStr);
         for (var msg in queue) {
+          final queuedTempId = (msg is Map ? (msg['tempId'] ?? msg['id']) : null)?.toString();
+          if (queuedTempId != null && _confirmedTempToServerId.containsKey(queuedTempId)) {
+            continue;
+          }
           if (socket != null && socket!.connected) {
             socket!.emit('send_message', msg);
           }
@@ -586,6 +595,14 @@ class SocketService {
     String? tempId,
     int forwardCount = 0, // Phase 26
   }) async {
+    if (tempId != null && (_inFlightTempIds.contains(tempId) || _confirmedTempToServerId.containsKey(tempId))) {
+      print('Skipping duplicate sendMessage for tempId: $tempId');
+      return;
+    }
+    if (tempId != null) {
+      _inFlightTempIds.add(tempId);
+    }
+
     print('Sending message. Socket connected: ${socket?.connected}');
     
     // 100% E2EE Zero-Knowledge: Pre-encrypt plaintext client-side before transmission
@@ -620,49 +637,78 @@ class SocketService {
       if (liveExpiresAt != null) 'liveExpiresAt': liveExpiresAt,
     };
 
-    if (socket != null && socket!.connected) {
-      socket!.emitWithAck('send_message', msgData, ack: (response) {
-        if (response != null && response is Map) {
-          final confirmedId = response['messageId']?.toString();
-          final ackTempId = response['tempId']?.toString() ?? tempId;
-          if (confirmedId != null && ackTempId != null) {
-            LocalDatabaseService().confirmPendingMessage(tempId: ackTempId, confirmedId: confirmedId);
+    try {
+      if (socket != null && socket!.connected) {
+        socket!.emitWithAck('send_message', msgData, ack: (response) {
+          if (response != null && response is Map) {
+            final confirmedId = response['messageId']?.toString();
+            final ackTempId = response['tempId']?.toString() ?? tempId;
+            if (confirmedId != null && ackTempId != null) {
+              _confirmedTempToServerId[ackTempId] = confirmedId;
+              LocalDatabaseService().confirmPendingMessage(tempId: ackTempId, confirmedId: confirmedId);
+            }
+          }
+        });
+        print('Message emitted to socket with ACK callback.');
+      } else {
+        // Seamless REST fallback when socket is disconnected (e.g. serverless Vercel deployment)
+        final created = await ChatService().sendMessagePayload(conversationId, msgData);
+        if (created != null) {
+          final confirmedId = (created['id'] ?? created['_id'])?.toString();
+          if (confirmedId != null) {
+            _recentMessageIds.add(confirmedId);
+            if (tempId != null) {
+              _confirmedTempToServerId[tempId] = confirmedId;
+              LocalDatabaseService().confirmPendingMessage(tempId: tempId, confirmedId: confirmedId);
+            }
+          }
+
+          final Map<String, dynamic> emittedMessage = Map<String, dynamic>.from(created);
+          String displayContent = content;
+          if (content.trim().startsWith('{')) {
+            try {
+              final parsed = jsonDecode(content);
+              if (parsed is Map && (parsed['encryptedMedia'] == true || parsed['mediaUrl'] != null)) {
+                displayContent = parsed['caption']?.toString() ?? '';
+                emittedMessage['mediaUrl'] = parsed['mediaUrl']?.toString() ?? emittedMessage['mediaUrl'];
+                emittedMessage['mediaType'] = parsed['mediaType']?.toString() ?? emittedMessage['mediaType'];
+                emittedMessage['mediaKey'] = parsed['mediaKey']?.toString();
+                emittedMessage['nonce'] = parsed['nonce']?.toString();
+                emittedMessage['isE2EEMedia'] = parsed['encryptedMedia'] == true ||
+                    (parsed['mediaKey'] != null && parsed['nonce'] != null);
+                if (parsed['isViewOnce'] != null) emittedMessage['isViewOnce'] = parsed['isViewOnce'];
+              }
+            } catch (_) {}
+          }
+          emittedMessage['content'] = displayContent;
+          if (tempId != null) emittedMessage['tempId'] = tempId;
+
+          final msgPayload = {
+            'conversationId': conversationId,
+            'message': emittedMessage,
+            if (tempId != null) 'tempId': tempId,
+            'isRestFallback': true,
+          };
+          if (!_messageStreamController.isClosed) {
+            _messageStreamController.add(msgPayload);
+          }
+          print('✅ Message delivered via REST API fallback (id: $confirmedId).');
+        } else {
+          print('Socket disconnected and REST send failed. Queuing message for offline sending.');
+          try {
+            final prefs = await SharedPreferences.getInstance();
+            final queueStr = prefs.getString('offline_message_queue') ?? '[]';
+            final List<dynamic> queue = jsonDecode(queueStr);
+            queue.add(msgData);
+            await prefs.setString('offline_message_queue', jsonEncode(queue));
+          } catch (e) {
+            print('Error queueing message: $e');
           }
         }
-      });
-      print('Message emitted to socket with ACK callback.');
-    } else {
-      // Seamless REST fallback when socket is disconnected (e.g. serverless Vercel deployment)
-      final created = await ChatService().sendMessagePayload(conversationId, msgData);
-      if (created != null) {
-        final confirmedId = (created['id'] ?? created['_id'])?.toString();
-        if (confirmedId != null && tempId != null) {
-          LocalDatabaseService().confirmPendingMessage(tempId: tempId, confirmedId: confirmedId);
-        }
-        final msgPayload = {
-          'conversationId': conversationId,
-          'message': {
-            ...created,
-            'content': content,
-            if (tempId != null) 'tempId': tempId,
-          },
-          if (tempId != null) 'tempId': tempId,
-        };
-        if (!_messageStreamController.isClosed) {
-          _messageStreamController.add(msgPayload);
-        }
-        print('✅ Message delivered via REST API fallback (id: $confirmedId).');
-      } else {
-        print('Socket disconnected and REST send failed. Queuing message for offline sending.');
-        try {
-          final prefs = await SharedPreferences.getInstance();
-          final queueStr = prefs.getString('offline_message_queue') ?? '[]';
-          final List<dynamic> queue = jsonDecode(queueStr);
-          queue.add(msgData);
-          await prefs.setString('offline_message_queue', jsonEncode(queue));
-        } catch (e) {
-          print('Error queueing message: $e');
-        }
+      }
+    } finally {
+      if (tempId != null) {
+        _inFlightTempIds.remove(tempId);
       }
     }
   }

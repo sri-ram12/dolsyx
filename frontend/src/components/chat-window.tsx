@@ -733,7 +733,7 @@ export default function ChatWindow({
     setShowForwardModal(true);
     if (!token) return;
     try {
-      const res = await fetch(`${API_URL}/api/conversations`, {
+      const res = await fetch(`${API_URL}/api/chats`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (res.ok) {

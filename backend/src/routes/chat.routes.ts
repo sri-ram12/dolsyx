@@ -16,6 +16,7 @@ import {
   deleteBulkCallLogs,
   starMessage,
   pinMessage,
+  getPinnedMessage,
   deleteMessage,
   bulkDeleteMessages,
   editMessage,
@@ -84,6 +85,7 @@ router.post("/broadcasts/:broadcastId/send", sendBroadcastMessage as any);
 router.patch("/broadcasts/:broadcastId/recipients", updateBroadcastRecipients as any);
 router.delete("/broadcasts/:broadcastId", deleteBroadcastList as any);
 
+router.get("/:conversationId/pinned", getPinnedMessage as any);
 router.get("/:conversationId/media", getMediaMessages as any);
 router.get("/:conversationId/messages", getMessages as any);
 router.post("/:conversationId/messages", sendMessageRest as any);

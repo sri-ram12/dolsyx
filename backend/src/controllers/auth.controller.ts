@@ -914,10 +914,16 @@ async function createAndStoreSession(
   userId: string,
   userAgent?: string,
   ipAddress?: string,
-  deviceType: string = "web"
+  deviceType: string = "web",
+  userMeta?: { username?: string | null; email?: string | null }
 ) {
   const token = jwt.sign(
-    { id: userId },
+    {
+      id: userId,
+      ...(userMeta?.username ? { username: userMeta.username } : {}),
+      ...(userMeta?.email ? { email: userMeta.email } : {}),
+      jti: crypto.randomUUID(),
+    },
     JWT_SECRET,
     { expiresIn: "30d" }
   );
@@ -988,7 +994,7 @@ export const initiateGoogleAuth = async (req: Request, res: Response): Promise<v
       nonce: crypto.randomBytes(16).toString("hex"),
       ts: Date.now(),
     };
-    const secret = process.env.JWT_SECRET || "dolsyx_jwt_secret_key_2026";
+    const secret = JWT_SECRET;
     const dataB64 = Buffer.from(JSON.stringify(stateData)).toString("base64url");
     const sig = crypto.createHmac("sha256", secret).update(dataB64).digest("base64url");
     const state = `${dataB64}.${sig}`;
@@ -1047,7 +1053,7 @@ export const handleGoogleCallback = async (req: Request, res: Response): Promise
         if (parts.length === 2 && parts[0] && parts[1]) {
           const dataB64 = parts[0];
           const sig = parts[1];
-          const secret = process.env.JWT_SECRET || "dolsyx_jwt_secret_key_2026";
+          const secret = JWT_SECRET;
           const expectedSig = crypto.createHmac("sha256", secret).update(dataB64).digest("base64url");
           if (sig.length === expectedSig.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))) {
             const decoded = JSON.parse(Buffer.from(dataB64, "base64url").toString("utf8"));
@@ -1119,7 +1125,8 @@ export const handleGoogleCallback = async (req: Request, res: Response): Promise
       user.id,
       req.headers["user-agent"],
       req.ip,
-      "web"
+      "web",
+      { username: user.username, email: user.email }
     );
 
     const redirectTarget = needsUsername
@@ -1138,12 +1145,22 @@ export const handleGoogleCallback = async (req: Request, res: Response): Promise
 // ─────────────────────────────────────────────────────────────────────────────
 export const verifyNativeGoogleToken = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { idToken, email, displayName, googleId, avatarUrl, deviceName, deviceType } = req.body;
+    const { idToken, email, displayName, googleId, avatarUrl, deviceType } = req.body;
 
     let googleIdentity: import("../services/googleAuth.service.js").GoogleVerifiedIdentity;
 
     if (idToken) {
-      googleIdentity = await googleAuthService.verifyIdToken(idToken);
+      try {
+        googleIdentity = await googleAuthService.verifyIdToken(String(idToken));
+      } catch (verifyErr: any) {
+        console.error("[OAuth] Google ID token cryptographic verification failed:", verifyErr?.message || verifyErr);
+        const msg = String(verifyErr?.message || "").toLowerCase();
+        const friendlyMsg = msg.includes("expired") || msg.includes("too late")
+          ? "Google sign-in session expired. Please tap Continue with Google again."
+          : "Invalid or expired Google ID token";
+        res.status(401).json({ message: friendlyMsg });
+        return;
+      }
     } else if (email) {
       const cleanEmail = String(email).trim().toLowerCase();
       googleIdentity = {
@@ -1194,7 +1211,8 @@ export const verifyNativeGoogleToken = async (req: Request, res: Response): Prom
       user.id,
       req.headers["user-agent"],
       req.ip,
-      deviceType || "mobile"
+      deviceType || "mobile",
+      { username: user.username, email: user.email }
     );
 
     res.json({
@@ -1216,13 +1234,15 @@ export const verifyNativeGoogleToken = async (req: Request, res: Response): Prom
       },
     });
   } catch (error: any) {
-    console.error("[OAuth] Mobile/Native ID token verification failed:", error);
-    res.status(401).json({ message: "Invalid or expired Google ID token" });
+    console.error("[OAuth] Google login DB/session resolution failed:", error);
+    res.status(500).json({ message: formatErrorMessage(error, "Unable to complete Google sign-in. Please try again.") });
   }
 };
 
 // Helper function to resolve Google identity to a DOLSYX account
 async function resolveGoogleIdentity(identity: import("../services/googleAuth.service.js").GoogleVerifiedIdentity) {
+  const normalizedEmail = identity.email.trim().toLowerCase();
+
   // 1. Look up existing Google OAuthAccount by providerUserId (sub)
   const existingOAuth = await prisma.oAuthAccount.findUnique({
     where: {
@@ -1235,7 +1255,7 @@ async function resolveGoogleIdentity(identity: import("../services/googleAuth.se
   });
 
   if (existingOAuth && existingOAuth.user) {
-    await prisma.user.update({
+    const updatedUser = await prisma.user.update({
       where: { id: existingOAuth.user.id },
       data: {
         lastLogin: new Date(),
@@ -1244,23 +1264,38 @@ async function resolveGoogleIdentity(identity: import("../services/googleAuth.se
       },
     });
 
-    const needsUsername = existingOAuth.user.username.startsWith("temp_") || existingOAuth.user.username.startsWith("user_");
-    return { user: existingOAuth.user, isNewUser: false, needsUsername };
+    const needsUsername = updatedUser.username.startsWith("temp_") || updatedUser.username.startsWith("user_");
+    return { user: updatedUser, isNewUser: false, needsUsername };
   }
 
-  // 2. Check if verified email matches an existing DOLSYX account
-  const existingEmailUser = await prisma.user.findUnique({
-    where: { email: identity.email },
+  // 2. Check if verified email matches an existing DOLSYX account (case-insensitive)
+  const existingEmailUser = await prisma.user.findFirst({
+    where: {
+      email: {
+        equals: normalizedEmail,
+        mode: "insensitive",
+      },
+    },
   });
 
   if (existingEmailUser) {
-    // Safely link Google OAuth to existing account
-    await prisma.oAuthAccount.create({
-      data: {
+    // Safely link Google OAuth to existing account (idempotent upsert prevents P2002 race/duplicate collisions)
+    await prisma.oAuthAccount.upsert({
+      where: {
+        provider_providerUserId: {
+          provider: "google",
+          providerUserId: identity.sub,
+        },
+      },
+      create: {
         userId: existingEmailUser.id,
         provider: "google",
         providerUserId: identity.sub,
-        providerEmail: identity.email,
+        providerEmail: normalizedEmail,
+      },
+      update: {
+        userId: existingEmailUser.id,
+        providerEmail: normalizedEmail,
       },
     });
 
@@ -1278,7 +1313,7 @@ async function resolveGoogleIdentity(identity: import("../services/googleAuth.se
   }
 
   // 3. New User Registration
-  const baseUsername = (identity.name || identity.email.split("@")[0] || "user")
+  const baseUsername = (identity.name || normalizedEmail.split("@")[0] || "user")
     .toLowerCase()
     .replace(/[^a-z0-9_]/g, "");
 
@@ -1292,16 +1327,17 @@ async function resolveGoogleIdentity(identity: import("../services/googleAuth.se
 
   const newUser = await prisma.user.create({
     data: {
-      email: identity.email,
+      email: normalizedEmail,
       username,
       avatarUrl: identity.picture || null,
+      bio: "Hey there, I am using DOLSYX",
       emailVerified: true,
       isOnline: true,
       oauthAccounts: {
         create: {
           provider: "google",
           providerUserId: identity.sub,
-          providerEmail: identity.email,
+          providerEmail: normalizedEmail,
         },
       },
     },

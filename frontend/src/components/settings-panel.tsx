@@ -298,7 +298,7 @@ export default function SettingsPanel({
       const formData = new FormData();
       formData.append("file", croppedBlob, "avatar.jpg");
 
-      const uploadRes = await fetch(`${API_URL}/api/upload`, {
+      const uploadRes = await fetch(`${API_URL}/api/uploads`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },
         body: formData,

@@ -159,6 +159,7 @@ app.use("/api/productivity", productivityRoutes);
 app.use("/api/status", statusRoutes);
 app.use("/api/contacts", contactRoutes);
 app.use("/api/uploads", uploadRoutes);
+app.use("/api/upload", uploadRoutes);
 app.use("/api/keys", keyRoutes);
 app.use("/api/messages", messageRoutes);
 app.use("/api/backups", backupRoutes);

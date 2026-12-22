@@ -59,12 +59,18 @@ export default function GroupProfileModal({ chat, onClose, onlineUsers }: GroupP
     setIsAdding(true);
     
     try {
-      // First, get user by email to get their ID
-      const resUsers = await fetch(`${API_URL}/api/users/search?q=${newMemberEmail}`, {
+      const searchQ = newMemberEmail.trim();
+      // First, get user by email or username to get their ID
+      const resUsers = await fetch(`${API_URL}/api/chats/search?query=${encodeURIComponent(searchQ)}`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       const users = await resUsers.json();
-      const targetUser = users.find((u: any) => u.email === newMemberEmail || u.username === newMemberEmail);
+      const targetUser = Array.isArray(users)
+        ? users.find((u: any) =>
+            u.email?.toLowerCase() === searchQ.toLowerCase() ||
+            u.username?.toLowerCase() === searchQ.toLowerCase()
+          ) || users[0]
+        : null;
       
       if (!targetUser) {
         toast("User not found", "error");

@@ -957,6 +957,58 @@ export const pinMessage = async (req: AuthRequest, res: Response): Promise<void>
   }
 };
 
+export const getPinnedMessage = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const userId = req.user!.id;
+    const conversationId = req.params["conversationId"] as string;
+
+    const isParticipant = await prisma.participant.findFirst({
+      where: { conversationId, userId },
+      select: { id: true },
+    });
+    if (!isParticipant) {
+      res.status(403).json({ message: "Not a participant in this conversation" });
+      return;
+    }
+
+    const conversation = await prisma.conversation.findUnique({
+      where: { id: conversationId },
+      select: { pinnedMessageId: true },
+    });
+
+    if (!conversation?.pinnedMessageId) {
+      res.json({ message: null });
+      return;
+    }
+
+    const pinned = await prisma.message.findUnique({
+      where: { id: conversation.pinnedMessageId },
+      include: {
+        sender: {
+          select: { id: true, username: true, avatarUrl: true },
+        },
+        receipts: true,
+        reactions: true,
+      },
+    });
+
+    if (!pinned || pinned.isDeleted) {
+      res.json({ message: null });
+      return;
+    }
+
+    res.json({
+      message: {
+        ...pinned,
+        content: encryptionService.decrypt(pinned.content || ""),
+      },
+    });
+  } catch (error) {
+    console.error("Get pinned message error:", error);
+    res.status(500).json({ message: "Internal server error" });
+  }
+};
+
 export const deleteMessage = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const userId = req.user!.id;

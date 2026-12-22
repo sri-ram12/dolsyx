@@ -415,18 +415,7 @@ class ChatService {
 
   Future<bool> archiveChat(String conversationId, bool archive) async {
     try {
-      final token = await ApiService().getToken();
-      if (token == null) return false;
-
-      final response = await ApiService.client.post(
-        Uri.parse('${ApiService.baseUrl}/chats/$conversationId/archive'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-        body: jsonEncode({'archive': archive}),
-      );
-      return response.statusCode == 200;
+      return await updateChatSettings(conversationId, {'isArchived': archive});
     } catch (e) {
       print('Error archiving chat: $e');
       return false;

@@ -49,6 +49,104 @@ class SocketService {
   final _pairingConsumedController = StreamController<Map<String, dynamic>>.broadcast();
   Stream<Map<String, dynamic>> get onPairingConsumed => _pairingConsumedController.stream;
 
+  final _callSignalController = StreamController<Map<String, dynamic>>.broadcast();
+  Stream<Map<String, dynamic>> get onCallSignalStream => _callSignalController.stream;
+
+  final Set<Function(dynamic)> _callIncomingCallbacks = {};
+  final Set<Function(dynamic)> _callEndedCallbacks = {};
+  Timer? _callPollTimer;
+  int _lastCallSignalSeq = 0;
+  bool _isCallFastPolling = false;
+  bool _isPollingCallSignals = false;
+
+  void setCallFastPolling(bool active) {
+    _isCallFastPolling = active;
+    if (_callPollTimer != null) {
+      _scheduleNextCallPoll(immediate: active);
+    }
+  }
+
+  void _startServerlessCallPoller() {
+    if (_callPollTimer != null) return;
+    _scheduleNextCallPoll(immediate: true);
+  }
+
+  void _scheduleNextCallPoll({bool immediate = false}) {
+    _callPollTimer?.cancel();
+    final delay = immediate
+        ? const Duration(milliseconds: 50)
+        : Duration(milliseconds: _isCallFastPolling ? 550 : 2500);
+    _callPollTimer = Timer(delay, () async {
+      await _pollCallSignalsOnce();
+      if (_currentUserId != null && !isConnected) {
+        _scheduleNextCallPoll(immediate: false);
+      } else {
+        _callPollTimer = null;
+      }
+    });
+  }
+
+  Future<void> _pollCallSignalsOnce() async {
+    if (_isPollingCallSignals || _currentUserId == null || isConnected) return;
+    _isPollingCallSignals = true;
+    try {
+      final body = await ApiService().pollCallSignals(afterSeq: _lastCallSignalSeq);
+      if (body == null) return;
+      final maxSeq = body['maxSeq'];
+      if (maxSeq is int && maxSeq > _lastCallSignalSeq) {
+        _lastCallSignalSeq = maxSeq;
+      } else if (maxSeq is num && maxSeq.toInt() > _lastCallSignalSeq) {
+        _lastCallSignalSeq = maxSeq.toInt();
+      }
+      final signals = body['signals'];
+      if (signals is List) {
+        for (final raw in signals) {
+          if (raw is! Map) continue;
+          final eventType = (raw['eventType'] ?? '').toString();
+          final payload = raw['payload'];
+          if (eventType.isEmpty) continue;
+          _callSignalController.add({
+            'eventType': eventType,
+            'data': payload,
+          });
+          if (eventType == 'call_incoming') {
+            for (final cb in List<Function(dynamic)>.from(_callIncomingCallbacks)) {
+              try { cb(payload); } catch (_) {}
+            }
+          } else if (eventType == 'call_ended' || eventType == 'call_rejected') {
+            for (final cb in List<Function(dynamic)>.from(_callEndedCallbacks)) {
+              try { cb(payload); } catch (_) {}
+            }
+          }
+        }
+      }
+    } catch (_) {
+    } finally {
+      _isPollingCallSignals = false;
+    }
+  }
+
+  Future<void> emitCallSignal(
+    String targetUserId,
+    String eventType,
+    Map<String, dynamic> data,
+  ) async {
+    final fullData = <String, dynamic>{
+      'targetUserId': targetUserId,
+      ...data,
+    };
+    if (socket != null && socket!.connected) {
+      socket!.emit(eventType, fullData);
+      return;
+    }
+    await ApiService().postCallSignal(
+      targetUserId: targetUserId,
+      eventType: eventType,
+      conversationId: data['conversationId']?.toString(),
+      payload: fullData,
+    );
+  }
+
   final Set<String> onlineUserIds = {};
   final StreamController<Set<String>> onlineUsersStream = StreamController<Set<String>>.broadcast();
   final StreamController<Map<String, dynamic>> typingUpdates = StreamController<Map<String, dynamic>>.broadcast();
@@ -89,9 +187,10 @@ class SocketService {
     }
 
     // Vercel Serverless Functions do not support WebSocket upgrades (101 Switching Protocols).
-    // Skip infinite WebSocket retry spam on vercel.app and let REST fallback handle messaging cleanly.
+    // Skip infinite WebSocket retry spam on vercel.app and let REST fallback + Call Poller handle everything cleanly.
     if (_socketUrl.contains('.vercel.app')) {
       print('ℹ️ Serverless host detected ($_socketUrl): using REST API mode (WebSockets require a persistent backend host).');
+      _startServerlessCallPoller();
       return;
     }
 
@@ -875,12 +974,14 @@ class SocketService {
   }
 
   void onCallIncoming(Function(dynamic) callback) {
+    _callIncomingCallbacks.add(callback);
     if (socket != null) {
       socket!.on('call_incoming', callback);
     }
   }
 
   void offCallIncoming(Function(dynamic) callback) {
+    _callIncomingCallbacks.remove(callback);
     if (socket != null) {
       socket!.off('call_incoming', callback);
     }
@@ -927,14 +1028,19 @@ class SocketService {
   }
 
   void onCallEnded(Function(dynamic) callback) {
+    _callEndedCallbacks.add(callback);
     if (socket != null) socket!.on('call_ended', callback);
   }
 
   void offCallEnded(Function(dynamic) callback) {
+    _callEndedCallbacks.remove(callback);
     if (socket != null) socket!.off('call_ended', callback);
   }
 
   void disconnect() {
+    _callPollTimer?.cancel();
+    _callPollTimer = null;
+    _currentUserId = null;
     socket?.disconnect();
     socket?.dispose();
     socket = null;

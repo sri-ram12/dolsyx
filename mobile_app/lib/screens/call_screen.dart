@@ -91,8 +91,10 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
   bool _isDisposed = false;
   String _status = 'Connecting...';
 
-  // Stored socket reference — avoids calling Provider.of(context) in native callbacks
+  // Stored socket & signal service references — avoids calling Provider.of(context) in native callbacks
   dynamic _socket;
+  dynamic _socketService;
+  StreamSubscription<Map<String, dynamic>>? _callSignalSubscription;
 
   // Call Timer & Adaptive WebRTC Engine (Phase 12)
   Timer? _callTimer;
@@ -395,11 +397,13 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
   }
 
   void _setupSocketListeners() {
-    _socket = Provider.of<AuthProvider>(context, listen: false).socketService.socket;
+    final authProvider = Provider.of<AuthProvider>(context, listen: false);
+    _socketService = authProvider.socketService;
+    _socketService.setCallFastPolling(true);
+    _socket = authProvider.socketService.socket;
     final socket = _socket;
-    if (socket == null) return;
 
-    socket.on('call_busy', (data) {
+    void onCallBusy(dynamic data) {
       if (!mounted) return;
       SoundService().stopRingtone();
       SoundService().playBusyTone();
@@ -411,7 +415,8 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
       Future.delayed(const Duration(seconds: 3), () {
         if (mounted) _endCallLocally('User is busy');
       });
-    });
+    }
+    socket?.on('call_busy', onCallBusy);
 
     _onCallAnswered = (data) async {
       if (!mounted || data == null) return;
@@ -432,10 +437,15 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
         if (data['answer'] != null && data['answer'] is Map) {
           final answer = RTCSessionDescription(data['answer']['sdp'], data['answer']['type']);
           final pc = _peerConnections[answererId] ?? (_peerConnections.isNotEmpty ? _peerConnections.values.first : null);
-          try {
-            await pc?.setRemoteDescription(answer);
-          } catch (e) {
-            debugPrint('[WebRTC] setRemoteDescription error: $e');
+          if (pc != null) {
+            try {
+              final sigState = pc.signalingState;
+              if (sigState == RTCSignalingState.RTCSignalingStateHaveLocalOffer) {
+                await pc.setRemoteDescription(answer);
+              }
+            } catch (e) {
+              debugPrint('[WebRTC] setRemoteDescription error: $e');
+            }
           }
           if (!mounted) return;
           await _flushIceCandidates(answererId);
@@ -450,13 +460,13 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
         debugPrint('[WebRTC] _onCallAnswered fatal error: $e');
       }
     };
-    socket.on('call_answered', _onCallAnswered);
+    socket?.on('call_answered', _onCallAnswered);
 
     _onCallRejected = (data) {
       if (!mounted) return;
       _endCallLocally('Call rejected');
     };
-    socket.on('call_rejected', _onCallRejected);
+    socket?.on('call_rejected', _onCallRejected);
 
     _onCallEnded = (data) {
       if (!mounted) return;
@@ -466,23 +476,22 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
       }
       final endedBy = data?['endedBy'];
       if (endedBy != null) {
-        _removeParticipant(endedBy);
+        _removeParticipant(endedBy.toString());
         if (_participants.isEmpty) _endCallLocally('Call ended');
       } else {
         _endCallLocally('Call ended');
       }
     };
-    socket.on('call_ended', _onCallEnded);
+    socket?.on('call_ended', _onCallEnded);
 
     _onIceCandidate = (data) async {
       if (!mounted || data == null) return;
       try {
-        final fromUserId = (data['fromUserId'] ?? '').toString();
+        final fromUserId = (data['fromUserId'] ?? widget.remoteUserId).toString();
         if (fromUserId.isEmpty) return;
         final candData = data['candidate'];
         if (candData != null && candData is Map) {
           final candStr = candData['candidate']?.toString();
-          // Skip null/empty strings (e.g. WebRTC end-of-candidates indicator)
           if (candStr == null || candStr.trim().isEmpty) return;
 
           final sdpMLineIndex = candData['sdpMLineIndex'] is int
@@ -513,14 +522,13 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
         debugPrint('[WebRTC] _onIceCandidate top error: $e');
       }
     };
-    socket.on('ice_candidate', _onIceCandidate);
+    socket?.on('ice_candidate', _onIceCandidate);
 
     // Dynamic offer request handler: if receiver answered without initial offer, receiver asks caller for SDP offer
     _onRequestCallOffer = (data) async {
       if (_isDisposed || !mounted || data == null) return;
-      final requesterId = data['requesterId'] as String? ?? widget.remoteUserId;
+      final requesterId = data['requesterId']?.toString() ?? widget.remoteUserId;
       try {
-        // Recreate connection if already existing to prevent SDP state errors (kHaveLocalOffer)
         if (_peerConnections.containsKey(requesterId)) {
           final oldPc = _peerConnections.remove(requesterId);
           await oldPc?.close();
@@ -533,28 +541,33 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
         };
         final offer = await pc.createOffer(offerConstraints);
         await pc.setLocalDescription(offer);
-        _socket?.emit('call_offer', {
-          'targetUserId': requesterId,
+        await _socketService?.emitCallSignal(requesterId, 'call_offer', {
           'offer': {'sdp': offer.sdp, 'type': offer.type},
           'callType': widget.isAudioOnly ? 'audio' : 'video',
           'conversationId': widget.conversationId,
+          'isRenegotiation': true,
         });
       } catch (e) {
         debugPrint('[WebRTC] _onRequestCallOffer error: $e');
       }
     };
-    socket.on('request_call_offer', _onRequestCallOffer);
+    socket?.on('request_call_offer', _onRequestCallOffer);
 
-    // Incoming offer handler (for dynamic offer handshake)
+    // Incoming offer handler (dynamic offer handshake after request_call_offer)
     _onCallOffer = (data) async {
       if (_isDisposed || !mounted || data == null) return;
-      final callerId = data['callerId'] ?? widget.remoteUserId;
+      final callerId = (data['callerId'] ?? widget.remoteUserId).toString();
       final offerData = data['offer'];
-      if (offerData == null) return;
+      if (offerData == null || offerData is! Map) return;
       try {
         RTCPeerConnection pc;
         if (_peerConnections.containsKey(callerId)) {
-          pc = _peerConnections[callerId]!;
+          final existingPc = _peerConnections[callerId]!;
+          final existingRemote = await existingPc.getRemoteDescription();
+          if (existingRemote != null && _callActive) {
+            return; // Ignore duplicate offer already answered
+          }
+          pc = existingPc;
         } else {
           pc = await _createPeerConnection(callerId);
         }
@@ -567,33 +580,35 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
         };
         final answer = await pc.createAnswer(answerConstraints);
         await pc.setLocalDescription(answer);
-        _socket?.emit('call_answer', {
+        await _socketService?.emitCallSignal(callerId, 'call_answer', {
           'callerId': callerId,
           'answer': {'sdp': answer.sdp, 'type': answer.type},
+          'conversationId': widget.conversationId,
         });
         if (mounted && !_isDisposed) {
+          _timeoutTimer?.cancel();
           setState(() {
             _callActive = true;
             _status = 'Connected';
             CallScreen.isCallActiveNotifier.value = true;
           });
-          _startTimer();
+          if (_callTimer == null || !_callTimer!.isActive) _startTimer();
         }
       } catch (e) {
         debugPrint('[WebRTC] _onCallOffer error: $e');
       }
     };
-    socket.on('call_offer', _onCallOffer);
+    socket?.on('call_offer', _onCallOffer);
 
     // Group call: someone added a new user — we initiate to them
     _onUserAddedToCall = (data) async {
       if (!mounted || data == null) return;
       try {
         if (data['conversationId'] != widget.conversationId) return;
-        final newUserId = data['newUserId'] as String?;
-        final newUserName = data['newUserName'] as String? ?? 'User';
-        if (newUserId == null) return;
-        final authProvider = Provider.of<AuthProvider>(context, listen: false);
+        final newUserId = data['newUserId']?.toString();
+        final newUserName = data['newUserName']?.toString() ?? 'User';
+        if (newUserId == null || newUserId.isEmpty) return;
+        final auth = Provider.of<AuthProvider>(context, listen: false);
         setState(() {
           _participants[newUserId] = {'username': newUserName, 'avatarUrl': null};
         });
@@ -604,35 +619,49 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
         };
         final offer = await pc.createOffer(offerConstraints);
         await pc.setLocalDescription(offer);
-        final user = authProvider.user;
-        authProvider.socketService.socket?.emit('call_offer', {
-          'targetUserId': newUserId,
+        final user = auth.user;
+        await _socketService?.emitCallSignal(newUserId, 'call_offer', {
           'offer': {'sdp': offer.sdp, 'type': offer.type},
           'callType': widget.isAudioOnly ? 'audio' : 'video',
           'conversationId': widget.conversationId,
           'callerName': user?['username'] ?? 'User',
           'callerAvatar': user?['avatarUrl'],
+          'isRenegotiation': true,
         });
       } catch (e) {
         debugPrint('[WebRTC] user_added_to_call error: $e');
       }
     };
-    socket.on('user_added_to_call', _onUserAddedToCall);
+    socket?.on('user_added_to_call', _onUserAddedToCall);
 
-    // Group call: a new participant calls us (auto-answer)
+    // Handles both group joins and dynamic 1-on-1 call_incoming offer delivery on Socket.IO / REST
     _onCallIncoming = (data) async {
-      if (!mounted || data == null) return;
+      if (!mounted || _isDisposed || data == null) return;
       try {
         if (data['conversationId'] != widget.conversationId) return;
-        final callerId = data['callerId'] as String?;
-        final callerName = data['callerName'] as String? ?? 'User';
-        final callerAvatarUrl = data['callerAvatarUrl'];
+        final callerId = data['callerId']?.toString();
+        final callerName = data['callerName']?.toString() ?? 'User';
+        final callerAvatarUrl = data['callerAvatarUrl'] ?? data['callerAvatar'];
         final offerData = data['offer'];
-        if (callerId == null || offerData == null) return;
+        if (callerId == null || offerData == null || offerData is! Map) return;
+        // Skip if incoming call UI is still ringing and hasn't been accepted yet for this caller
+        if (widget.isIncoming && callerId == widget.remoteUserId && !_callActive && _status == 'Incoming call...') {
+          return;
+        }
         setState(() {
           _participants[callerId] = {'username': callerName, 'avatarUrl': callerAvatarUrl};
         });
-        final pc = await _createPeerConnection(callerId);
+        RTCPeerConnection pc;
+        if (_peerConnections.containsKey(callerId)) {
+          final existingPc = _peerConnections[callerId]!;
+          final existingRemote = await existingPc.getRemoteDescription();
+          if (existingRemote != null && _callActive) {
+            return;
+          }
+          pc = existingPc;
+        } else {
+          pc = await _createPeerConnection(callerId);
+        }
         final offer = RTCSessionDescription(offerData['sdp'], offerData['type']);
         await pc.setRemoteDescription(offer);
         await _flushIceCandidates(callerId);
@@ -642,16 +671,53 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
         };
         final answer = await pc.createAnswer(answerConstraints);
         await pc.setLocalDescription(answer);
-        if (!mounted) return;
-        Provider.of<AuthProvider>(context, listen: false).socketService.socket?.emit('call_answer', {
+        if (!mounted || _isDisposed) return;
+        await _socketService?.emitCallSignal(callerId, 'call_answer', {
           'callerId': callerId,
           'answer': {'sdp': answer.sdp, 'type': answer.type},
+          'conversationId': widget.conversationId,
         });
+        if (mounted && !_isDisposed) {
+          _timeoutTimer?.cancel();
+          setState(() {
+            _callActive = true;
+            _status = 'Connected';
+            CallScreen.isCallActiveNotifier.value = true;
+          });
+          if (_callTimer == null || !_callTimer!.isActive) _startTimer();
+        }
       } catch (e) {
         debugPrint('[WebRTC] call_incoming error: $e');
       }
     };
-    socket.on('call_incoming', _onCallIncoming);
+    socket?.on('call_incoming', _onCallIncoming);
+
+    // Subscribe to serverless REST call signal stream so Vercel / disconnected-socket calls work identically
+    _callSignalSubscription?.cancel();
+    _callSignalSubscription = _socketService.onCallSignalStream.listen((evt) {
+      if (_isDisposed || !mounted) return;
+      final eventType = evt['eventType']?.toString() ?? '';
+      final payload = evt['data'];
+      if (eventType == 'call_answered') {
+        _onCallAnswered?.call(payload);
+      } else if (eventType == 'call_rejected') {
+        _onCallRejected?.call(payload);
+      } else if (eventType == 'call_ended') {
+        _onCallEnded?.call(payload);
+      } else if (eventType == 'ice_candidate') {
+        _onIceCandidate?.call(payload);
+      } else if (eventType == 'request_call_offer') {
+        _onRequestCallOffer?.call(payload);
+      } else if (eventType == 'call_offer') {
+        _onCallOffer?.call(payload);
+      } else if (eventType == 'call_incoming') {
+        _onCallIncoming?.call(payload);
+      } else if (eventType == 'call_busy') {
+        onCallBusy(payload);
+      } else if (eventType == 'user_added_to_call') {
+        _onUserAddedToCall?.call(payload);
+      }
+    });
 
     // Screen Share Request event
     _onScreenShareRequest = (data) {
@@ -667,7 +733,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
             TextButton(
               onPressed: () {
                 Navigator.pop(ctx);
-                socket.emit('screen_share_decline', {
+                socket?.emit('screen_share_decline', {
                   'targetUserId': data['senderId'],
                   'conversationId': widget.conversationId,
                 });
@@ -677,7 +743,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
             TextButton(
               onPressed: () {
                 Navigator.pop(ctx);
-                socket.emit('screen_share_accept', {
+                socket?.emit('screen_share_accept', {
                   'targetUserId': data['senderId'],
                   'conversationId': widget.conversationId,
                 });
@@ -688,7 +754,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
         ),
       );
     };
-    socket.on('screen_share_request', _onScreenShareRequest);
+    socket?.on('screen_share_request', _onScreenShareRequest);
   }
 
   void _removeParticipant(String userId) {
@@ -908,6 +974,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
         {'urls': 'stun:stun.l.google.com:19302'},
         {'urls': 'stun:stun1.l.google.com:19302'},
         {'urls': 'stun:stun2.l.google.com:19302'},
+        {'urls': 'stun:stun.cloudflare.com:3478'},
         {'urls': 'stun:stun.services.mozilla.com:3478'},
         {'urls': 'stun:global.stun.twilio.com:3478'},
         {'urls': 'stun:dolsyx-app.metered.live:80'},
@@ -951,6 +1018,21 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
           'username': '6ddc1a78fb0f5f8c345d4731',
           'credential': 'vXNL+aXyrB/6Otk5',
         },
+        {
+          'urls': 'turn:openrelay.metered.ca:80',
+          'username': 'openrelayproject',
+          'credential': 'openrelayproject',
+        },
+        {
+          'urls': 'turn:openrelay.metered.ca:443',
+          'username': 'openrelayproject',
+          'credential': 'openrelayproject',
+        },
+        {
+          'urls': 'turn:openrelay.metered.ca:443?transport=tcp',
+          'username': 'openrelayproject',
+          'credential': 'openrelayproject',
+        },
       ],
       'sdpSemantics': 'unified-plan',
       'bundlePolicy': 'max-bundle',
@@ -985,14 +1067,15 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
 
     pc.onIceCandidate = (candidate) {
       if (_isDisposed) return;
-      // Use stored _socket reference — NEVER use Provider.of(context) inside a native callback
-      _socket?.emit('ice_candidate', {
-        'targetUserId': targetUserId,
+      if (candidate.candidate == null || candidate.candidate!.trim().isEmpty) return;
+      // Use stored _socketService reference — works seamlessly over Socket.IO AND serverless REST
+      _socketService?.emitCallSignal(targetUserId, 'ice_candidate', {
+        'conversationId': widget.conversationId,
         'candidate': {
           'candidate': candidate.candidate,
           'sdpMid': candidate.sdpMid,
           'sdpMLineIndex': candidate.sdpMLineIndex,
-        }
+        },
       });
     };
 
@@ -1199,9 +1282,12 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
         },
       );
     }
-    // 2. Set video bandwidth for HD calling (2.5 Mbps = 2500 kbps)
+    // 2. Set video bandwidth for HD calling (2.5 Mbps = 2500 kbps) cleanly after full m=video line
     if (!isAudioOnly && modified.contains('m=video')) {
-      modified = modified.replaceAll('m=video', 'm=video\r\nb=AS:2500\r\nb=TIAS:2500000');
+      modified = modified.replaceFirstMapped(
+        RegExp(r'(m=video[^\r\n]*)'),
+        (m) => '${m.group(1)}\r\nb=AS:2500\r\nb=TIAS:2500000',
+      );
     }
     return modified;
   }
@@ -1209,13 +1295,15 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
   Future<void> _startCall() async {
     if (_callActive) return;
     setState(() => _status = 'Calling...');
+    _timeoutTimer?.cancel();
     _timeoutTimer = Timer(const Duration(minutes: 2), () {
       if (!_callActive && mounted) _endCallLocally('No answer');
     });
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
     final userId = authProvider.user?['id'];
     if (userId == null) return;
-    if (authProvider.socketService.socket == null || !authProvider.socketService.isConnected) {
+    if (!authProvider.socketService.isServerlessMode &&
+        (authProvider.socketService.socket == null || !authProvider.socketService.isConnected)) {
       await authProvider.socketService.connect(userId);
     }
 
@@ -1233,8 +1321,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
       };
       final offer = await pc.createOffer(offerConstraints);
       await pc.setLocalDescription(offer);
-      authProvider.socketService.socket?.emit('call_offer', {
-        'targetUserId': widget.remoteUserId,
+      await authProvider.socketService.emitCallSignal(widget.remoteUserId, 'call_offer', {
         'offer': {'sdp': offer.sdp, 'type': offer.type},
         'callType': widget.isAudioOnly ? 'audio' : 'video',
         'conversationId': widget.conversationId,
@@ -1252,16 +1339,17 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
     setState(() => _status = 'Connecting...');
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
     final userId = authProvider.user?['id'];
-    if (userId != null && (authProvider.socketService.socket == null || !authProvider.socketService.isConnected)) {
+    if (userId != null &&
+        !authProvider.socketService.isServerlessMode &&
+        (authProvider.socketService.socket == null || !authProvider.socketService.isConnected)) {
       await authProvider.socketService.connect(userId);
     }
-    if (authProvider.socketService.socket == null) return;
 
     final success = await _initWebRTC();
     if (!mounted) return;
     if (!success) {
       setState(() { _hardwareFailed = true; _status = 'Hardware not supported'; });
-      authProvider.socketService.socket?.emit('call_reject', {
+      await authProvider.socketService.emitCallSignal(widget.remoteUserId, 'call_reject', {
         'callerId': widget.remoteUserId,
         'conversationId': widget.conversationId,
         'callType': widget.isAudioOnly ? 'audio' : 'video',
@@ -1270,13 +1358,13 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
     }
 
     _timeoutTimer?.cancel();
-    setState(() {
-      _callActive = true;
-      _status = 'Connected';
-      CallScreen.isCallActiveNotifier.value = true;
-    });
 
     if (widget.initialOffer != null) {
+      setState(() {
+        _callActive = true;
+        _status = 'Connected';
+        CallScreen.isCallActiveNotifier.value = true;
+      });
       try {
         final pc = await _createPeerConnection(widget.remoteUserId);
         final offer = RTCSessionDescription(widget.initialOffer!['sdp'], widget.initialOffer!['type']);
@@ -1288,9 +1376,10 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
         };
         final answer = await pc.createAnswer(answerConstraints);
         await pc.setLocalDescription(answer);
-        authProvider.socketService.socket?.emit('call_answer', {
+        await authProvider.socketService.emitCallSignal(widget.remoteUserId, 'call_answer', {
           'callerId': widget.remoteUserId,
           'answer': {'sdp': answer.sdp, 'type': answer.type},
+          'conversationId': widget.conversationId,
         });
         _startTimer();
       } catch (e) {
@@ -1298,9 +1387,14 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
       }
     } else {
       // initialOffer was null (e.g. launched from FCM push notification) -> request SDP offer from caller
+      setState(() {
+        _callActive = false;
+        _status = 'Connecting...';
+        CallScreen.isCallActiveNotifier.value = true;
+      });
       try {
         await _createPeerConnection(widget.remoteUserId);
-        authProvider.socketService.socket?.emit('request_call_offer', {
+        await authProvider.socketService.emitCallSignal(widget.remoteUserId, 'request_call_offer', {
           'callerId': widget.remoteUserId,
           'conversationId': widget.conversationId,
         });
@@ -1313,8 +1407,8 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
   void _rejectCall() {
     SoundService().stopRingtone();
     _timeoutTimer?.cancel();
-    final socket = Provider.of<AuthProvider>(context, listen: false).socketService.socket;
-    socket?.emit('call_reject', {
+    final socketService = Provider.of<AuthProvider>(context, listen: false).socketService;
+    socketService.emitCallSignal(widget.remoteUserId, 'call_reject', {
       'callerId': widget.remoteUserId,
       'conversationId': widget.conversationId,
       'callType': widget.isAudioOnly ? 'audio' : 'video',
@@ -1327,7 +1421,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
     try {
       final authProvider = Provider.of<AuthProvider>(context, listen: false);
       final userId = authProvider.user?['id'];
-      final socket = _socket ?? authProvider.socketService.socket;
+      final socketSvc = _socketService ?? authProvider.socketService;
 
       final targetPeers = <String>{
         widget.remoteUserId,
@@ -1345,7 +1439,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
           'callerId': widget.isIncoming ? widget.remoteUserId : userId,
         });
         final encryptedPayload = await CryptoService().encryptLocalString(payloadData);
-        socket?.emit('call_end', {
+        await socketSvc.emitCallSignal(peerId, 'call_end', {
           'peerId': peerId,
           'conversationId': widget.conversationId,
           'encryptedData': encryptedPayload,
@@ -1374,7 +1468,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
       'callerId': widget.isIncoming ? widget.remoteUserId : userId,
     });
     final encryptedPayload = await CryptoService().encryptLocalString(payloadData);
-    authProvider.socketService.socket?.emit('call_end', {
+    await authProvider.socketService.emitCallSignal(peerId, 'call_end', {
       'peerId': peerId,
       'conversationId': widget.conversationId,
       'encryptedData': encryptedPayload,
@@ -1878,20 +1972,19 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
       final optimizedSdp = _optimizeSdpForHdCall(offer.sdp, isAudioOnly: widget.isAudioOnly);
       final optimizedOffer = RTCSessionDescription(optimizedSdp, offer.type);
       await pc.setLocalDescription(optimizedOffer);
-      socket?.emit('call_offer', {
-        'targetUserId': newUserId,
+      await _socketService?.emitCallSignal(newUserId, 'call_offer', {
         'offer': {'sdp': optimizedOffer.sdp, 'type': optimizedOffer.type},
         'callType': widget.isAudioOnly ? 'audio' : 'video',
         'conversationId': widget.conversationId,
         'callerName': myUserName,
         'callerAvatar': myUser?['avatarUrl'],
+        'isRenegotiation': true,
       });
 
       // Notify all existing participants to mesh connect to new user
       for (final existingPeerId in _participants.keys) {
         if (existingPeerId != newUserId) {
-          socket?.emit('user_added_to_call', {
-            'targetUserId': existingPeerId,
+          await _socketService?.emitCallSignal(existingPeerId, 'user_added_to_call', {
             'newUserId': newUserId,
             'newUserName': newUserName,
             'conversationId': widget.conversationId,
@@ -1908,6 +2001,8 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
   void dispose() {
     _isDisposed = true; // Set FIRST so all native callbacks bail out immediately
     WidgetsBinding.instance.removeObserver(this);
+    _callSignalSubscription?.cancel();
+    _socketService?.setCallFastPolling(false);
     CallScreen.activeConversationId = null;
     CallScreen.activeCallState = null;
     SoundService().stopRingtone();
@@ -1916,6 +2011,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
     _qualityEngineTimer?.cancel();
     _audioRouteCheckTimer?.cancel();
     // Use stored _socket reference to remove listeners — NEVER call Provider.of(context) in dispose()
+    _socket?.off('call_busy');
     _socket?.off('call_answered', _onCallAnswered);
     _socket?.off('call_rejected', _onCallRejected);
     _socket?.off('call_ended', _onCallEnded);

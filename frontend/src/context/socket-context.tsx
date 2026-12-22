@@ -38,6 +38,14 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       ? (validEnvSocket || `http://${window.location.hostname}:4000`)
       : (validEnvSocket || (typeof window !== "undefined" ? window.location.origin : API_URL));
 
+    // Vercel Serverless Functions do not support persistent Socket.IO upgrades.
+    // Skip connection loop on *.vercel.app when no external dedicated socket host is configured.
+    if (!validEnvSocket && targetUrl.includes(".vercel.app")) {
+      setSocket(null);
+      setIsConnected(false);
+      return;
+    }
+
     const newSocket = io(targetUrl, {
       auth: { token },
       autoConnect: true,

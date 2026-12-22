@@ -421,7 +421,7 @@ class _DolsyxAppState extends State<DolsyxApp> with WidgetsBindingObserver {
 
   void _bindSocketListeners() {
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    if (authProvider.isAuthenticated && authProvider.socketService.socket != null) {
+    if (authProvider.isAuthenticated) {
       authProvider.socketService.offCallIncoming(_handleCallIncoming);
       authProvider.socketService.onCallIncoming(_handleCallIncoming);
       authProvider.socketService.offCallEnded(_handleCallEndedGlobal);
@@ -609,9 +609,10 @@ class _DolsyxAppState extends State<DolsyxApp> with WidgetsBindingObserver {
     if (data != null) {
       try {
         final authProvider = Provider.of<AuthProvider>(context, listen: false);
-        if (authProvider.socketService.socket != null && authProvider.socketService.isConnected) {
-          authProvider.socketService.socket!.emit('call_reject', {
-            'callerId': data['callerId'],
+        final callerId = (data['callerId'] ?? '').toString();
+        if (callerId.isNotEmpty) {
+          authProvider.socketService.emitCallSignal(callerId, 'call_reject', {
+            'callerId': callerId,
             'conversationId': data['conversationId'],
             'callType': (data['isAudioOnly'] == true) ? 'audio' : 'video',
           });

@@ -185,6 +185,38 @@ export default function ChatPage() {
     };
   }, [callState.status]);
 
+  const callSeqRef = useRef<number>(0);
+
+  const sendCallSignal = useCallback(async (
+    targetUserId: string,
+    eventType: string,
+    payload: Record<string, any>
+  ) => {
+    if (!targetUserId) return;
+    if (socket && socket.connected) {
+      socket.emit(eventType, { targetUserId, ...payload });
+      return;
+    }
+    if (!token) return;
+    try {
+      await fetch(`${API_URL}/api/chats/calls/signal`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          targetUserId,
+          eventType,
+          conversationId: payload.conversationId || callStateRef.current.conversationId || "",
+          payload,
+        }),
+      });
+    } catch (e) {
+      console.warn("[CallSignal] REST fallback signal error:", e);
+    }
+  }, [socket, token]);
+
   const {
     localStream,
     remoteStream,
@@ -204,14 +236,97 @@ export default function ChatPage() {
     toggleScreenShare,
   } = useWebRTC({
     onIceCandidate: (candidate) => {
-      if (socket && callStateRef.current.peerId) {
-        socket.emit("ice_candidate", {
-          targetUserId: callStateRef.current.peerId,
+      if (callStateRef.current.peerId) {
+        sendCallSignal(callStateRef.current.peerId, "ice_candidate", {
           candidate,
+          conversationId: callStateRef.current.conversationId,
         });
       }
     },
   });
+
+  const handleCallSignalRef = useRef<(eventType: string, data: any) => Promise<void>>(async () => {});
+  handleCallSignalRef.current = async (eventType: string, data: any) => {
+    if (!data) return;
+    if (eventType === "call_incoming") {
+      // Receiver already accepted via notification/banner and asked for offer -> answer silently without re-ringing
+      if (
+        callStateRef.current.isOpen &&
+        callStateRef.current.conversationId === data.conversationId &&
+        callStateRef.current.status !== "incoming" &&
+        data.offer
+      ) {
+        try {
+          const answer = await handleOffer(data.offer, data.callType || callStateRef.current.type || "video");
+          await sendCallSignal(data.callerId, "call_answer", {
+            callerId: data.callerId,
+            answer,
+            conversationId: data.conversationId,
+          });
+        } catch (e) {
+          console.error("Failed to answer dynamic call offer:", e);
+        }
+        return;
+      }
+      if (!callStateRef.current.isOpen) {
+        setCallState({
+          isOpen: true,
+          type: data.callType || "audio",
+          status: "incoming",
+          peerId: data.callerId || "",
+          peerName: data.callerName || "Incoming Call",
+          peerAvatar: data.callerAvatar || data.callerAvatarUrl || null,
+          conversationId: data.conversationId || "",
+          offer: data.offer || null,
+          callerId: data.callerId || "",
+        });
+      }
+    } else if (eventType === "call_offer") {
+      if (callStateRef.current.isOpen && data.offer) {
+        try {
+          const answer = await handleOffer(data.offer, data.callType || callStateRef.current.type || "video");
+          await sendCallSignal(data.callerId || callStateRef.current.peerId, "call_answer", {
+            callerId: data.callerId || callStateRef.current.peerId,
+            answer,
+            conversationId: data.conversationId || callStateRef.current.conversationId,
+          });
+        } catch (e) {
+          console.error("Failed to handle dynamic offer:", e);
+        }
+      }
+    } else if (eventType === "request_call_offer") {
+      try {
+        const type = callStateRef.current.type || "video";
+        const offer = await createOffer(type);
+        await sendCallSignal(data.requesterId, "call_offer", {
+          targetUserId: data.requesterId,
+          offer,
+          callType: type,
+          conversationId: data.conversationId || callStateRef.current.conversationId,
+          callerName: user?.username || "Someone",
+          callerAvatar: user?.avatarUrl || null,
+          isRenegotiation: true,
+        });
+      } catch (e) {
+        console.error("Failed to re-send offer on request:", e);
+      }
+    } else if (eventType === "call_answered") {
+      setCallState((prev) => ({ ...prev, status: "connected" }));
+      if (data.answer) {
+        await handleAnswer(data.answer);
+      }
+    } else if (eventType === "call_rejected" || eventType === "call_ended" || eventType === "call_busy") {
+      if (callStateRef.current.isOpen && callStateRef.current.status !== "disconnected") {
+        setCallState((prev) => ({ ...prev, status: "disconnected" }));
+        hangup();
+        setTimeout(() => {
+          setCallState((prev) => ({ ...prev, isOpen: false }));
+        }, 1500);
+      }
+    } else if (eventType === "ice_candidate" && data.candidate) {
+      await addIceCandidate(data.candidate);
+    }
+  };
 
   const handleStartCall = async (type: "audio" | "video", targetChat?: Chat) => {
     const currentChat = targetChat || selectedChat;
@@ -232,7 +347,7 @@ export default function ChatPage() {
 
     try {
       const offer = await createOffer(type);
-      socket?.emit("call_offer", {
+      await sendCallSignal(peer.id, "call_offer", {
         targetUserId: peer.id,
         offer,
         callType: type,
@@ -256,12 +371,13 @@ export default function ChatPage() {
     try {
       if (callState.offer) {
         const answer = await handleOffer(callState.offer, callState.type);
-        socket?.emit("call_answer", {
+        await sendCallSignal(callState.peerId, "call_answer", {
           callerId: callState.peerId,
           answer,
+          conversationId: callState.conversationId,
         });
       } else {
-        socket?.emit("request_call_offer", {
+        await sendCallSignal(callState.peerId, "request_call_offer", {
           callerId: callState.peerId,
           conversationId: callState.conversationId,
         });
@@ -274,7 +390,7 @@ export default function ChatPage() {
 
   const handleDeclineCall = () => {
     if (callState.peerId) {
-      socket?.emit("call_reject", {
+      sendCallSignal(callState.peerId, "call_reject", {
         callerId: callState.peerId,
         conversationId: callState.conversationId,
         callType: callState.type,
@@ -290,7 +406,7 @@ export default function ChatPage() {
   const handleHangupCall = () => {
     if (callState.peerId) {
       const isConnected = callState.status === "connected";
-      socket?.emit("call_end", {
+      sendCallSignal(callState.peerId, "call_end", {
         peerId: callState.peerId,
         conversationId: callState.conversationId,
         callType: callState.type,
@@ -649,68 +765,14 @@ export default function ChatPage() {
     });
 
     // Call Signaling listeners
-    socket.on("call_incoming", (data: {
-      callerId: string;
-      callerName: string;
-      callerAvatar: string | null;
-      offer: any;
-      callType: "audio" | "video";
-      conversationId: string;
-    }) => {
-      setCallState({
-        isOpen: true,
-        type: data.callType,
-        status: "incoming",
-        peerId: data.callerId,
-        peerName: data.callerName,
-        peerAvatar: data.callerAvatar,
-        conversationId: data.conversationId,
-        offer: data.offer,
-        callerId: data.callerId,
-      });
-    });
-
-    socket.on("request_call_offer", async (data: { requesterId: string; conversationId: string }) => {
-      try {
-        const type = callStateRef.current.type || "video";
-        const offer = await createOffer(type);
-        socket.emit("call_offer", {
-          targetUserId: data.requesterId,
-          offer,
-          callType: type,
-          conversationId: data.conversationId,
-          callerName: user?.username || "Someone",
-          callerAvatar: user?.avatarUrl || null,
-        });
-      } catch (e) {
-        console.error("Failed to re-send offer on request:", e);
-      }
-    });
-
-    socket.on("call_answered", async (data: { answer: any; answererId: string }) => {
-      setCallState((prev) => ({ ...prev, status: "connected" }));
-      await handleAnswer(data.answer);
-    });
-
-    socket.on("call_rejected", (data: { rejecterId: string }) => {
-      setCallState((prev) => ({ ...prev, status: "disconnected" }));
-      hangup();
-      setTimeout(() => {
-        setCallState((prev) => ({ ...prev, isOpen: false }));
-      }, 1500);
-    });
-
-    socket.on("call_ended", (data: { endedBy: string }) => {
-      setCallState((prev) => ({ ...prev, status: "disconnected" }));
-      hangup();
-      setTimeout(() => {
-        setCallState((prev) => ({ ...prev, isOpen: false }));
-      }, 1500);
-    });
-
-    socket.on("ice_candidate", async (data: { candidate: any; fromUserId: string }) => {
-      await addIceCandidate(data.candidate);
-    });
+    socket.on("call_incoming", (data: any) => { handleCallSignalRef.current("call_incoming", data); });
+    socket.on("call_offer", (data: any) => { handleCallSignalRef.current("call_offer", data); });
+    socket.on("request_call_offer", (data: any) => { handleCallSignalRef.current("request_call_offer", data); });
+    socket.on("call_answered", (data: any) => { handleCallSignalRef.current("call_answered", data); });
+    socket.on("call_rejected", (data: any) => { handleCallSignalRef.current("call_rejected", data); });
+    socket.on("call_ended", (data: any) => { handleCallSignalRef.current("call_ended", data); });
+    socket.on("call_busy", (data: any) => { handleCallSignalRef.current("call_busy", data); });
+    socket.on("ice_candidate", (data: any) => { handleCallSignalRef.current("ice_candidate", data); });
 
     socket.on("poll_updated", (data: { conversationId: string; messageId: string; content: string }) => {
       setChats((prevChats) =>
@@ -735,13 +797,52 @@ export default function ChatPage() {
       socket.off("poll_updated");
       socket.off("new_status");
       socket.off("call_incoming");
+      socket.off("call_offer");
       socket.off("request_call_offer");
       socket.off("call_answered");
       socket.off("call_rejected");
       socket.off("call_ended");
+      socket.off("call_busy");
       socket.off("ice_candidate");
     };
   }, [socket, user, fetchChats, fireNotification]);
+
+  // Serverless WebRTC REST Call Signal Poller (runs automatically when Socket.IO is unavailable)
+  useEffect(() => {
+    if (!token || !user || (socket && socket.connected)) return;
+    let isCancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const pollOnce = async () => {
+      if (isCancelled) return;
+      try {
+        const res = await fetch(`${API_URL}/api/chats/calls/poll?afterSeq=${callSeqRef.current}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok && !isCancelled) {
+          const body = await res.json();
+          if (typeof body.maxSeq === "number" && body.maxSeq > callSeqRef.current) {
+            callSeqRef.current = body.maxSeq;
+          }
+          const signals: Array<{ eventType: string; payload: any }> = Array.isArray(body.signals) ? body.signals : [];
+          for (const sig of signals) {
+            await handleCallSignalRef.current(sig.eventType, sig.payload);
+          }
+        }
+      } catch (_) {}
+
+      if (!isCancelled) {
+        const delay = callStateRef.current.isOpen ? 600 : 2500;
+        timer = setTimeout(pollOnce, delay);
+      }
+    };
+
+    pollOnce();
+    return () => {
+      isCancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [token, user, socket]);
 
   const handleChatCreated = (newChat: Chat) => {
     setChats((prev) => {

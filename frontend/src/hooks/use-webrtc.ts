@@ -7,6 +7,7 @@ const STUN_CONFIG: RTCConfiguration = {
     { urls: "stun:stun.l.google.com:19302" },
     { urls: "stun:stun1.l.google.com:19302" },
     { urls: "stun:stun2.l.google.com:19302" },
+    { urls: "stun:stun.cloudflare.com:3478" },
     { urls: "stun:stun.services.mozilla.com:3478" },
     { urls: "stun:global.stun.twilio.com:3478" },
     { urls: "stun:dolsyx-app.metered.live:80" },
@@ -50,6 +51,21 @@ const STUN_CONFIG: RTCConfiguration = {
       username: "6ddc1a78fb0f5f8c345d4731",
       credential: "vXNL+aXyrB/6Otk5",
     },
+    {
+      urls: "turn:openrelay.metered.ca:80",
+      username: "openrelayproject",
+      credential: "openrelayproject",
+    },
+    {
+      urls: "turn:openrelay.metered.ca:443",
+      username: "openrelayproject",
+      credential: "openrelayproject",
+    },
+    {
+      urls: "turn:openrelay.metered.ca:443?transport=tcp",
+      username: "openrelayproject",
+      credential: "openrelayproject",
+    },
   ],
   iceCandidatePoolSize: 10,
   iceTransportPolicy: "all",
@@ -63,6 +79,7 @@ interface UseWebRTCOptions {
 export const useWebRTC = ({ onIceCandidate }: UseWebRTCOptions) => {
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
+  const remoteStreamRef = useRef<MediaStream | null>(null);
   const iceCandidateQueueRef = useRef<RTCIceCandidateInit[]>([]);
 
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
@@ -80,29 +97,34 @@ export const useWebRTC = ({ onIceCandidate }: UseWebRTCOptions) => {
     const pc = new RTCPeerConnection(STUN_CONFIG);
 
     pc.onicecandidate = (event) => {
-      if (event.candidate) {
+      if (event.candidate && event.candidate.candidate) {
         onIceCandidate(event.candidate.toJSON());
       }
     };
 
     pc.ontrack = (event) => {
-      if (event.streams && event.streams[0]) {
-        const stream = event.streams[0];
-        stream.getAudioTracks().forEach((t) => { t.enabled = true; });
-        stream.getVideoTracks().forEach((t) => { t.enabled = true; });
-        setRemoteStream(new MediaStream(stream.getTracks()));
-      } else {
-        setRemoteStream((prev) => {
-          const ns = prev ? prev : new MediaStream();
-          try { ns.addTrack(event.track); } catch (_) {}
-          event.track.enabled = true;
-          return new MediaStream(ns.getTracks());
-        });
+      const merged = remoteStreamRef.current ?? new MediaStream();
+      const tracksToEnsure = (event.streams && event.streams[0])
+        ? event.streams[0].getTracks()
+        : [event.track];
+      for (const track of tracksToEnsure) {
+        track.enabled = true;
+        if (!merged.getTracks().some((t) => t.id === track.id)) {
+          try { merged.addTrack(track); } catch (_) {}
+        }
       }
+      if (!merged.getTracks().some((t) => t.id === event.track.id)) {
+        event.track.enabled = true;
+        try { merged.addTrack(event.track); } catch (_) {}
+      }
+      remoteStreamRef.current = merged;
+      setRemoteStream(new MediaStream(merged.getTracks()));
     };
 
-    pc.onconnectionstatechange = () => {
-      // Connection state changed
+    pc.oniceconnectionstatechange = () => {
+      if (pc.iceConnectionState === "failed") {
+        try { pc.restartIce?.(); } catch (_) {}
+      }
     };
 
     pcRef.current = pc;
@@ -167,7 +189,9 @@ export const useWebRTC = ({ onIceCandidate }: UseWebRTCOptions) => {
     stream.getTracks().forEach((track) => pc.addTrack(track, stream));
     await pc.setRemoteDescription(new RTCSessionDescription(offer));
     for (const candidate of iceCandidateQueueRef.current) {
-      await pc.addIceCandidate(new RTCIceCandidate(candidate));
+      if (candidate?.candidate) {
+        try { await pc.addIceCandidate(new RTCIceCandidate(candidate)); } catch (_) {}
+      }
     }
     iceCandidateQueueRef.current = [];
     const answer = await pc.createAnswer();
@@ -177,15 +201,18 @@ export const useWebRTC = ({ onIceCandidate }: UseWebRTCOptions) => {
 
   const handleAnswer = useCallback(async (answer: RTCSessionDescriptionInit) => {
     const pc = pcRef.current;
-    if (!pc) return;
+    if (!pc || pc.signalingState !== "have-local-offer") return;
     await pc.setRemoteDescription(new RTCSessionDescription(answer));
     for (const candidate of iceCandidateQueueRef.current) {
-      await pc.addIceCandidate(new RTCIceCandidate(candidate));
+      if (candidate?.candidate) {
+        try { await pc.addIceCandidate(new RTCIceCandidate(candidate)); } catch (_) {}
+      }
     }
     iceCandidateQueueRef.current = [];
   }, []);
 
   const addIceCandidate = useCallback(async (candidate: RTCIceCandidateInit) => {
+    if (!candidate || !candidate.candidate || candidate.candidate.trim() === "") return;
     const pc = pcRef.current;
     if (!pc || !pc.remoteDescription) {
       iceCandidateQueueRef.current.push(candidate);
@@ -233,6 +260,7 @@ export const useWebRTC = ({ onIceCandidate }: UseWebRTCOptions) => {
   const hangup = useCallback(() => {
     localStreamRef.current?.getTracks().forEach((track) => track.stop());
     localStreamRef.current = null;
+    remoteStreamRef.current = null;
     setLocalStream(null);
     setRemoteStream(null);
     setIsMuted(false);

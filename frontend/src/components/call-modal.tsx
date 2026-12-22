@@ -49,13 +49,18 @@ function VideoPlayer({ stream, muted, mirror, className }: { stream: MediaStream
 function RemoteAudio({ stream, muted }: { stream: MediaStream | null; muted: boolean }) {
   const ref = useRef<HTMLAudioElement>(null);
   useEffect(() => {
-    if (ref.current && stream) {
-      ref.current.srcObject = stream;
-      const p = ref.current.play();
+    const audioEl = ref.current;
+    if (!audioEl || !stream) return;
+    audioEl.srcObject = stream;
+    const tryPlay = () => {
+      const p = audioEl.play();
       if (p !== undefined) {
         p.catch(() => {});
       }
-    }
+    };
+    tryPlay();
+    window.addEventListener("pointerdown", tryPlay, { once: true });
+    return () => window.removeEventListener("pointerdown", tryPlay);
   }, [stream]);
   useEffect(() => {
     if (ref.current) {
@@ -149,7 +154,7 @@ export default function CallModal({
           {isLocalFullScreen ? (
             <VideoPlayer stream={localStream} muted mirror className="absolute inset-0 w-full h-full object-contain" />
           ) : remoteStream ? (
-            <VideoPlayer stream={remoteStream} className="absolute inset-0 w-full h-full object-contain bg-black" />
+            <VideoPlayer stream={remoteStream} muted className="absolute inset-0 w-full h-full object-contain bg-black" />
           ) : (
             <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950">
               <div className="w-28 h-28 rounded-full overflow-hidden bg-slate-800 border-2 border-slate-600 mb-4 flex items-center justify-center">
@@ -191,7 +196,7 @@ export default function CallModal({
               onDoubleClick={() => setIsLocalFullScreen(false)}
               title="Double click to maximize"
             >
-              <VideoPlayer stream={remoteStream} className="w-full h-full object-cover pointer-events-none" />
+              <VideoPlayer stream={remoteStream} muted className="w-full h-full object-cover pointer-events-none" />
             </div>
           )}
           <div className="absolute bottom-0 left-0 right-0 z-20 pb-12 pt-6 px-8 bg-gradient-to-t from-black/75 to-transparent">

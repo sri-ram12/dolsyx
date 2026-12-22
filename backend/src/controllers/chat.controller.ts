@@ -30,6 +30,29 @@ async function ensureTypingTable(): Promise<void> {
   } catch (_) {}
 }
 
+let callSignalTableReady = false;
+async function ensureCallSignalTable(): Promise<void> {
+  if (callSignalTableReady) return;
+  try {
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "CallSignal" (
+        "seq" BIGSERIAL PRIMARY KEY,
+        "targetUserId" TEXT NOT NULL,
+        "senderId" TEXT NOT NULL,
+        "conversationId" TEXT,
+        "eventType" TEXT NOT NULL,
+        "payload" TEXT NOT NULL,
+        "expiresAt" BIGINT NOT NULL
+      )
+    `);
+    await prisma.$executeRawUnsafe(`
+      CREATE INDEX IF NOT EXISTS "CallSignal_target_seq_idx"
+      ON "CallSignal" ("targetUserId", "seq")
+    `);
+    callSignalTableReady = true;
+  } catch (_) {}
+}
+
 function touchUserPresence(userId: string): void {
   const now = Date.now();
   const last = presenceThrottle.get(userId) ?? 0;
@@ -1631,6 +1654,272 @@ export const setTypingStatusRest = async (req: AuthRequest, res: Response): Prom
   } catch (error) {
     console.error("Set typing status REST error:", error);
     res.status(500).json({ message: "Failed to update typing status" });
+  }
+};
+
+const CALL_SIGNAL_TTL_MS = 120_000;
+const recentRestCallLogDedup = new Map<string, number>();
+
+async function saveRestCallLogAndNotify(
+  req: AuthRequest,
+  conversationId: string,
+  callerId: string,
+  callType: "audio" | "video",
+  logStatus: string
+): Promise<void> {
+  if (!conversationId) return;
+  const dedupKey = `${conversationId}:${callerId}:${logStatus}`;
+  const lastSaved = recentRestCallLogDedup.get(dedupKey) ?? 0;
+  if (Date.now() - lastSaved < 5000) return;
+  recentRestCallLogDedup.set(dedupKey, Date.now());
+  if (recentRestCallLogDedup.size > 300) recentRestCallLogDedup.clear();
+
+  try {
+    const message = await prisma.message.create({
+      data: {
+        content: logStatus,
+        conversationId,
+        senderId: callerId,
+        mediaUrl: callType,
+        mediaType: "CALL_LOG",
+      },
+      include: {
+        sender: { select: { id: true, username: true, avatarUrl: true } },
+        receipts: true,
+      },
+    });
+
+    await prisma.conversation.update({
+      where: { id: conversationId },
+      data: { updatedAt: new Date() },
+    });
+
+    const participants = await prisma.participant.findMany({
+      where: { conversationId },
+      select: { userId: true },
+    });
+
+    const others = participants.filter((p) => p.userId !== callerId);
+    if (others.length > 0) {
+      await prisma.messageReceipt.createMany({
+        data: others.map((p) => ({
+          messageId: message.id,
+          userId: p.userId,
+          status: "DELIVERED",
+        })),
+        skipDuplicates: true,
+      });
+    }
+
+    const io = (req as any).app?.get("io");
+    if (io) {
+      participants.forEach((p) => {
+        io.to(p.userId).emit("new_message", { message, conversationId });
+      });
+    }
+  } catch (err) {
+    console.error("saveRestCallLogAndNotify error:", err);
+  }
+}
+
+/**
+ * Serverless-compatible WebRTC Call Signaling dispatcher.
+ * Persists signaling events (offer, answer, ICE candidates, reject, hangup) in Postgres
+ * so Vercel Serverless deployments seamlessly connect Android <-> Web <-> Android calls,
+ * while also triggering FCM incoming call notifications and Socket.IO forwarding if available.
+ */
+export const postCallSignal = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const senderId = req.user!.id;
+    const senderName = req.user!.username || "DOLSYX User";
+    const { targetUserId, eventType, conversationId } = req.body || {};
+    const rawPayload = (req.body?.payload && typeof req.body.payload === "object") ? { ...req.body.payload } : { ...(req.body || {}) };
+
+    if (!targetUserId || !eventType) {
+      res.status(400).json({ message: "targetUserId and eventType are required" });
+      return;
+    }
+
+    touchUserPresence(senderId);
+    await ensureCallSignalTable();
+
+    let normalizedEventType = String(eventType);
+    const convId = String(conversationId || rawPayload.conversationId || "");
+    const callType: "audio" | "video" = (rawPayload.callType === "video") ? "video" : "audio";
+
+    if (normalizedEventType === "call_offer") {
+      normalizedEventType = rawPayload.isRenegotiation ? "call_offer" : "call_incoming";
+      rawPayload.callerId = senderId;
+      rawPayload.callerName = rawPayload.callerName || senderName;
+      rawPayload.callerAvatarUrl = rawPayload.callerAvatarUrl ?? rawPayload.callerAvatar ?? req.user!.avatarUrl ?? null;
+      rawPayload.callerAvatar = rawPayload.callerAvatarUrl;
+      rawPayload.conversationId = convId;
+      rawPayload.callType = callType;
+    } else if (normalizedEventType === "call_answer") {
+      normalizedEventType = "call_answered";
+      rawPayload.answererId = senderId;
+    } else if (normalizedEventType === "ice_candidate") {
+      rawPayload.fromUserId = senderId;
+    } else if (normalizedEventType === "request_call_offer") {
+      rawPayload.requesterId = senderId;
+      rawPayload.conversationId = convId;
+    } else if (normalizedEventType === "call_reject") {
+      normalizedEventType = "call_rejected";
+      rawPayload.rejecterId = senderId;
+      rawPayload.endedBy = senderId;
+      rawPayload.status = "rejected";
+      rawPayload.conversationId = convId;
+    } else if (normalizedEventType === "call_end") {
+      normalizedEventType = "call_ended";
+      rawPayload.endedBy = senderId;
+      rawPayload.conversationId = convId;
+    }
+
+    const expiresAt = BigInt(Date.now() + CALL_SIGNAL_TTL_MS);
+    const serialized = JSON.stringify(rawPayload);
+
+    const inserted = await prisma.$queryRaw<Array<{ seq: bigint }>>`
+      INSERT INTO "CallSignal" ("targetUserId", "senderId", "conversationId", "eventType", "payload", "expiresAt")
+      VALUES (${String(targetUserId)}, ${senderId}, ${convId || null}, ${normalizedEventType}, ${serialized}, ${expiresAt})
+      RETURNING "seq"
+    `;
+    const seq = inserted[0]?.seq ? Number(inserted[0].seq) : 0;
+
+    // Forward over Socket.IO if running on a persistent host
+    const io = (req as any).app?.get("io");
+    if (io) {
+      io.to(String(targetUserId)).emit(normalizedEventType, rawPayload);
+      if (normalizedEventType === "call_rejected" || normalizedEventType === "call_ended") {
+        io.to(String(targetUserId)).emit("call_ended", rawPayload);
+      }
+    }
+
+    // Trigger FCM background push for incoming call or call cancellation
+    if (normalizedEventType === "call_incoming" || normalizedEventType === "call_rejected" || normalizedEventType === "call_ended") {
+      try {
+        const recipient = await prisma.user.findUnique({
+          where: { id: String(targetUserId) },
+          select: { fcmToken: true },
+        });
+        if (recipient?.fcmToken) {
+          if (normalizedEventType === "call_incoming") {
+            const label = callType === "video" ? "Video Call" : "Audio Call";
+            sendPushNotification(
+              recipient.fcmToken,
+              `Incoming ${label}`,
+              `${rawPayload.callerName || senderName} is calling you`,
+              {
+                conversationId: convId,
+                callType,
+                callerId: senderId,
+                callerName: String(rawPayload.callerName || senderName),
+                callerAvatarUrl: String(rawPayload.callerAvatarUrl || ""),
+                type: "CALL",
+              }
+            ).catch(() => {});
+          } else {
+            sendPushNotification(
+              recipient.fcmToken,
+              "Call Ended",
+              `${senderName} ended the call`,
+              {
+                conversationId: convId,
+                callerId: senderId,
+                type: normalizedEventType === "call_rejected" ? "CALL_REJECTED" : "CALL_ENDED",
+              }
+            ).catch(() => {});
+          }
+        }
+      } catch (_) {}
+    }
+
+    // Persist CALL_LOG record & notify participants cleanly
+    if (normalizedEventType === "call_rejected" && convId) {
+      await saveRestCallLogAndNotify(req, convId, rawPayload.callerId || String(targetUserId), callType, "declined");
+    } else if (normalizedEventType === "call_ended" && convId) {
+      const logCallerId = rawPayload.callerId || senderId;
+      const logContent = rawPayload.status === "connected"
+        ? `connected:${Number(rawPayload.duration || 0)}`
+        : "missed";
+      await saveRestCallLogAndNotify(req, convId, String(logCallerId), callType, logContent);
+    }
+
+    res.status(200).json({ ok: true, seq, eventType: normalizedEventType });
+  } catch (error) {
+    console.error("postCallSignal error:", error);
+    res.status(500).json({ message: "Failed to dispatch call signal" });
+  }
+};
+
+/**
+ * Serverless-compatible WebRTC signal poller for Android & Web clients.
+ */
+export const pollCallSignals = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const userId = req.user!.id;
+    const afterSeqParam = Number(req.query["afterSeq"] || 0);
+    await ensureCallSignalTable();
+
+    const nowMs = Date.now();
+    const nowBigInt = BigInt(nowMs);
+
+    // Opportunistically clean expired signals (> 60s past TTL)
+    if (Math.random() < 0.05) {
+      const pruneBefore = BigInt(nowMs - 60_000);
+      prisma.$executeRaw`DELETE FROM "CallSignal" WHERE "expiresAt" < ${pruneBefore}`.catch(() => {});
+    }
+
+    const effectiveMinExpires = afterSeqParam > 0
+      ? nowBigInt
+      // Initial poll only surfaces very fresh incoming offers (last 18s) so old signals never replay
+      : BigInt(nowMs + CALL_SIGNAL_TTL_MS - 18_000);
+
+    const rows = await prisma.$queryRaw<Array<{
+      seq: bigint;
+      senderId: string;
+      conversationId: string | null;
+      eventType: string;
+      payload: string;
+    }>>`
+      SELECT "seq", "senderId", "conversationId", "eventType", "payload"
+      FROM "CallSignal"
+      WHERE "targetUserId" = ${userId}
+        AND "seq" > ${BigInt(Number.isFinite(afterSeqParam) ? afterSeqParam : 0)}
+        AND "expiresAt" >= ${effectiveMinExpires}
+      ORDER BY "seq" ASC
+      LIMIT 100
+    `;
+
+    let maxSeq = Number.isFinite(afterSeqParam) ? afterSeqParam : 0;
+    const signals = rows.map((r) => {
+      const seqNum = Number(r.seq);
+      if (seqNum > maxSeq) maxSeq = seqNum;
+      let parsedPayload: any = {};
+      try {
+        parsedPayload = JSON.parse(r.payload);
+      } catch (_) {}
+      return {
+        seq: seqNum,
+        senderId: r.senderId,
+        conversationId: r.conversationId,
+        eventType: r.eventType,
+        payload: parsedPayload,
+      };
+    });
+
+    // Advance cursor on initial poll so old un-returned signals don't replay on next tick
+    if (afterSeqParam === 0 && signals.length === 0) {
+      const latest = await prisma.$queryRaw<Array<{ maxSeq: bigint | null }>>`
+        SELECT MAX("seq") as "maxSeq" FROM "CallSignal" WHERE "targetUserId" = ${userId}
+      `;
+      const dbMax = latest[0]?.maxSeq ? Number(latest[0].maxSeq) : 0;
+      if (dbMax > maxSeq) maxSeq = dbMax;
+    }
+
+    res.json({ signals, maxSeq });
+  } catch (error) {
+    console.error("pollCallSignals error:", error);
+    res.status(500).json({ message: "Failed to poll call signals" });
   }
 };
 

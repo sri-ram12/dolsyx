@@ -992,6 +992,58 @@ class ApiService {
       return false;
     }
   }
+
+  // ==========================================
+  // SERVERLESS CALL SIGNALING (REST FALLBACK)
+  // ==========================================
+
+  Future<bool> postCallSignal({
+    required String targetUserId,
+    required String eventType,
+    String? conversationId,
+    required Map<String, dynamic> payload,
+  }) async {
+    try {
+      final token = await getToken();
+      if (token == null) return false;
+      final response = await _client
+          .post(
+            Uri.parse('$baseUrl/chats/calls/signal'),
+            headers: authHeaders(token),
+            body: jsonEncode({
+              'targetUserId': targetUserId,
+              'eventType': eventType,
+              if (conversationId != null) 'conversationId': conversationId,
+              'payload': payload,
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
+      return response.statusCode == 200;
+    } catch (e) {
+      print('postCallSignal error: $e');
+      return false;
+    }
+  }
+
+  Future<Map<String, dynamic>?> pollCallSignals({int afterSeq = 0}) async {
+    try {
+      final token = await getToken();
+      if (token == null) return null;
+      final response = await _client
+          .get(
+            Uri.parse('$baseUrl/chats/calls/poll?afterSeq=$afterSeq'),
+            headers: {'Authorization': 'Bearer $token'},
+          )
+          .timeout(const Duration(seconds: 8));
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic>) {
+          return decoded;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
 }
 
 

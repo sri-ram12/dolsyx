@@ -1659,6 +1659,7 @@ export const initChatSocket = (io: Server) => {
       conversationId: string;
       callerName: string;
       callerAvatar: string | null;
+      isRenegotiation?: boolean;
     }) => {
       // Check if target user is ALREADY engaged in a DIFFERENT active call
       const existingCallConv = activeCallUsers.get(data.targetUserId);
@@ -1682,6 +1683,8 @@ export const initChatSocket = (io: Server) => {
         callType: data.callType,
         conversationId: data.conversationId,
       });
+
+      if (data.isRenegotiation) return;
 
       // ALWAYS send FCM push notification for incoming calls to guarantee arrival on backgrounded/killed/locked devices
       try {

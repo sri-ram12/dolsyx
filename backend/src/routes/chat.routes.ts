@@ -24,6 +24,8 @@ import {
   sendMessageRest,
   markConversationReadRest,
   setTypingStatusRest,
+  postCallSignal,
+  pollCallSignals,
 } from "../controllers/chat.controller.js";
 import {
   createBroadcastList,
@@ -67,6 +69,8 @@ router.use(authenticateToken as any);
 
 router.get("/", getChats as any);
 router.get("/calls", getCallHistory as any);
+router.post("/calls/signal", postCallSignal as any);
+router.get("/calls/poll", pollCallSignals as any);
 router.delete("/calls/clear", clearCallLogs as any);
 router.delete("/calls/bulk", deleteBulkCallLogs as any);
 router.delete("/calls/:callId", deleteSingleCallLog as any);

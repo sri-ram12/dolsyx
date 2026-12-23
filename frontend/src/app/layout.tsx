@@ -20,6 +20,9 @@ export const metadata: Metadata = {
   title: "DOLSYX - Premium Real-time Messaging",
   description: "Experience premium, modern, real-time messaging with DOLSYX.",
   manifest: "/manifest.json",
+  verification: {
+    google: "HxtTGDEDTZ2FlIZbCcg1Yj3udICO2VhHhKzkeL7GxPc",
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",

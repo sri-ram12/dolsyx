@@ -1,7 +1,11 @@
+import path from "path";
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   ...(process.env.VERCEL ? {} : { output: "standalone" }),
+  turbopack: {
+    root: path.resolve(__dirname),
+  },
   // Allow public tunnel URLs for dev testing
   allowedDevOrigins: [
     "*.serveousercontent.com",

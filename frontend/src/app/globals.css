@@ -1,33 +1,53 @@
 @import "tailwindcss";
 
 :root {
-  /* Futuristic Luxury Dark Theme - Apple/Linear/Telegram Premium Inspired */
-  --theme-bg-app: radial-gradient(circle at 50% 0%, #170d2b 0%, #050505 85%);
-  --theme-bg-container: rgba(255, 255, 255, 0.01);
-  --theme-bg-sidebar: rgba(10, 10, 12, 0.65);
-  --theme-bg-sidebar-header: rgba(5, 5, 5, 0.8);
-  --theme-bg-sidebar-search: rgba(255, 255, 255, 0.04);
-  --theme-bg-sidebar-item-active: linear-gradient(135deg, rgba(124, 58, 237, 0.15), rgba(168, 85, 247, 0.04));
-  --theme-bg-sidebar-item-hover: rgba(255, 255, 255, 0.03);
-  --theme-border-color: rgba(255, 255, 255, 0.08);
-  --theme-bg-chat: transparent;
-  --theme-bg-chat-header: rgba(5, 5, 5, 0.8);
-  --theme-bg-chat-input: rgba(10, 10, 12, 0.65);
-  --theme-bg-chat-input-field: rgba(255, 255, 255, 0.05);
-  --theme-accent: #a855f7;
-  --theme-accent-hover: #c084fc;
+  /* DOLSYX Light Theme (Default System Token Foundation) */
+  --theme-primary: #0ea57a;
+  --theme-secondary: #10b981;
+  --theme-bg-app: #f4f7fa;
+  --theme-bg-container: rgba(255, 255, 255, 0.85);
+  --theme-surface: #ffffff;
+  --theme-card-bg: #ffffff;
+  --theme-nav-bg: #f8fafc;
+  --theme-bg-sidebar: #ffffff;
+  --theme-bg-sidebar-header: #f8fafc;
+  --theme-bg-sidebar-search: rgba(15, 23, 42, 0.05);
+  --theme-bg-sidebar-item-active: rgba(15, 23, 42, 0.06);
+  --theme-bg-sidebar-item-hover: rgba(15, 23, 42, 0.04);
+  --theme-divider: #e2e8f0;
+  --theme-border-color: #e2e8f0;
+  --theme-bg-chat: #f4f7fa;
+  --theme-bg-chat-header: #f8fafc;
+  --theme-bg-chat-input: #ffffff;
+  --theme-bg-chat-input-field: rgba(15, 23, 42, 0.05);
+  --theme-accent: #0ea57a;
+  --theme-accent-hover: #10b981;
   --theme-accent-text: #ffffff;
-  --theme-text-primary: #f3f4f6;
-  --theme-text-secondary: #9ca3af;
-  --theme-bubble-sent: linear-gradient(135deg, #7c3aed, #a855f7);
-  --theme-bubble-sent-text: #ffffff;
-  --theme-bubble-received: rgba(255, 255, 255, 0.06);
-  --theme-bubble-received-text: #f3f4f6;
-  --theme-checkmark-color: #c084fc;
+  --theme-text-primary: #0f172a;
+  --theme-text-secondary: #475569;
+  --theme-icon-color: #334155;
+  --theme-bubble-sent: #d1fae5;
+  --theme-bubble-sent-text: #064e3b;
+  --theme-bubble-received: #ffffff;
+  --theme-bubble-received-text: #0f172a;
+  --theme-checkmark-color: #10b981;
+  --theme-button-bg: #0ea57a;
+  --theme-button-text: #ffffff;
+  --theme-selection-bg: rgba(14, 165, 122, 0.14);
+  --theme-error: #dc2626;
+  --theme-success: #059669;
+  --theme-warning: #d97706;
+  --theme-shadow: rgba(15, 23, 42, 0.08);
+  --theme-gradient: linear-gradient(135deg, #0ea57a, #10b981);
+  --theme-radius: 14px;
+  --chat-density-gap: 0.55rem;
+  --chat-bubble-pad-y: 0.55rem;
+  --chat-bubble-pad-x: 0.9rem;
+  --list-row-pad-y: 0.75rem;
   --theme-chat-wallpaper: none;
-  
-  --background: #050505;
-  --foreground: #f3f4f6;
+
+  --background: #f4f7fa;
+  --foreground: #0f172a;
 }
 
 /* WhatsApp Light Theme Override - Premium Light Glass */
@@ -576,10 +596,21 @@ textarea {
 }
 
 /* Global Font Scaling */
-html.font-scale-small { font-size: 15px; }
-html.font-scale-medium { font-size: 17px; }
-html.font-scale-large { font-size: 19px; }
-html { font-size: 17px; }
+html.font-scale-small { font-size: 14px; }
+html.font-scale-default,
+html.font-scale-medium { font-size: 16px; }
+html.font-scale-large { font-size: 18px; }
+html.font-scale-xl { font-size: 20px; }
+html { font-size: 16px; }
+
+/* Respect Reduced Motion Accessibility Preferences */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
 
 /* Multi-color shifting animation */
 @keyframes color-shift {

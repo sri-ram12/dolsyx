@@ -2,9 +2,11 @@ package com.dolsyx.mobile_app
 
 import android.app.PictureInPictureParams
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
@@ -26,6 +28,7 @@ class MainActivity : FlutterFragmentActivity() {
     private val SHARE_CHANNEL = "com.dolsyx/share"
     private val RINGTONE_CHANNEL = "com.dolsyx/ringtones"
     private val VIDEO_THUMBNAIL_CHANNEL = "com.dolsyx/video_thumbnail"
+    private val APP_ICON_CHANNEL = "com.dolsyx/app_icon"
     private val thumbnailExecutor = Executors.newFixedThreadPool(4)
 
     private var isCallActive = false
@@ -367,6 +370,63 @@ class MainActivity : FlutterFragmentActivity() {
                         ))
                     } catch (e: Exception) {
                         result.error("INFO_ERROR", e.message, null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        val appIconAliases = mapOf(
+            "original" to "LauncherOriginal",
+            "neon" to "LauncherNeon",
+            "midnight" to "LauncherMidnight",
+            "minimal" to "LauncherMinimal",
+            "gradient" to "LauncherGradient",
+            "premium" to "LauncherPremium",
+            "glass" to "LauncherGlass",
+            "amoled" to "LauncherAmoled"
+        )
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, APP_ICON_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "isSupported" -> {
+                    result.success(true)
+                }
+                "getCurrentIcon" -> {
+                    var current = "original"
+                    try {
+                        for ((id, alias) in appIconAliases) {
+                            val state = packageManager.getComponentEnabledSetting(
+                                ComponentName(packageName, "$packageName.$alias")
+                            )
+                            if (state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+                                current = id
+                                break
+                            }
+                        }
+                    } catch (_: Exception) {}
+                    result.success(current)
+                }
+                "setAppIcon" -> {
+                    val iconId = call.argument<String>("iconId") ?: "original"
+                    val targetAlias = appIconAliases[iconId] ?: "LauncherOriginal"
+                    try {
+                        for ((_, alias) in appIconAliases) {
+                            val comp = ComponentName(packageName, "$packageName.$alias")
+                            val nextState = if (alias == targetAlias) {
+                                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                            } else {
+                                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                            }
+                            packageManager.setComponentEnabledSetting(
+                                comp,
+                                nextState,
+                                PackageManager.DONT_KILL_APP
+                            )
+                        }
+                        result.success(mapOf("success" to true, "iconId" to iconId))
+                    } catch (e: Exception) {
+                        result.error("ICON_SWITCH_ERROR", e.message ?: "Failed to update launcher icon", null)
                     }
                 }
                 else -> result.notImplemented()

@@ -42,6 +42,7 @@ export default function WallpaperModal({
   const [opacity, setOpacity] = useState<number>(initialConfig.opacity ?? 1.0);
   const [blur, setBlur] = useState<number>(initialConfig.blur ?? 0);
 
+  const [uploadError, setUploadError] = useState<string>("");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   if (!isOpen) return null;
@@ -72,11 +73,26 @@ export default function WallpaperModal({
     setSelectedValue("");
     setOpacity(1.0);
     setBlur(0);
+    setUploadError("");
   };
 
   const handleCustomUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setUploadError("");
+
+    const allowedMimeTypes = ["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"];
+    if (!allowedMimeTypes.includes(file.type.toLowerCase())) {
+      setUploadError("Unsupported image format. Please upload a PNG, JPG, WEBP, or GIF image.");
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      setUploadError("Image is larger than 5 MB. Please choose a smaller wallpaper image.");
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
 
     const reader = new FileReader();
     reader.onload = () => {
@@ -317,14 +333,17 @@ export default function WallpaperModal({
                   type="file"
                   ref={fileInputRef}
                   onChange={handleCustomUpload}
-                  accept="image/*"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
                   className="hidden"
                 />
                 <ImageIcon className="h-12 w-12 text-[var(--theme-text-secondary)] mb-3" />
                 <h4 className="font-bold text-sm mb-1">Upload Your Custom Wallpaper</h4>
                 <p className="text-xs text-[var(--theme-text-secondary)] max-w-sm mb-4">
-                  Select any high-resolution photo or background from your computer.
+                  Select a PNG, JPG, WEBP, or GIF image (up to 5 MB).
                 </p>
+                {uploadError && (
+                  <p className="text-xs text-red-400 font-semibold mb-3">{uploadError}</p>
+                )}
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}

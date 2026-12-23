@@ -64,26 +64,26 @@ class CallInfoScreen extends StatelessWidget {
     final timeStr = createdAt != null ? DateFormat('h:mm a').format(createdAt) : '5:21 PM';
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0F172A), // Sleek WhatsApp Dark Navy Background
+      backgroundColor: AppTheme.backgroundColor,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0F172A),
+        backgroundColor: AppTheme.navColor,
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.white),
+          icon: Icon(Icons.arrow_back, color: AppTheme.textPrimary),
           onPressed: () => Navigator.pop(context),
         ),
-        title: const Text(
+        title: Text(
           'Call info',
-          style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold),
+          style: TextStyle(color: AppTheme.textPrimary, fontSize: 20, fontWeight: FontWeight.bold),
         ),
         actions: [
           PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert, color: Colors.white),
-            color: const Color(0xFF1E293B),
+            icon: Icon(Icons.more_vert, color: AppTheme.textPrimary),
+            color: AppTheme.cardColor,
             onSelected: (val) {},
             itemBuilder: (ctx) => [
-              const PopupMenuItem(value: 'remove', child: Text('Remove from call log', style: TextStyle(color: Colors.white))),
-              const PopupMenuItem(value: 'block', child: Text('Block user', style: TextStyle(color: Colors.white))),
+              PopupMenuItem(value: 'remove', child: Text('Remove from call log', style: TextStyle(color: AppTheme.textPrimary))),
+              PopupMenuItem(value: 'block', child: Text('Block user', style: TextStyle(color: AppTheme.textPrimary))),
             ],
           ),
         ],
@@ -112,12 +112,12 @@ class CallInfoScreen extends StatelessWidget {
             // Name & Phone/Email
             Text(
               name,
-              style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
+              style: TextStyle(color: AppTheme.textPrimary, fontSize: 24, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 4),
             Text(
               email,
-              style: const TextStyle(color: Colors.white60, fontSize: 15),
+              style: TextStyle(color: AppTheme.textSecondary, fontSize: 15),
             ),
             const SizedBox(height: 24),
 

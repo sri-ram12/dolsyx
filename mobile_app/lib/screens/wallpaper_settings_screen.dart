@@ -295,6 +295,22 @@ class _WallpaperSettingsScreenState extends State<WallpaperSettingsScreen> {
                     final picker = ImagePicker();
                     final xfile = await picker.pickImage(source: ImageSource.gallery);
                     if (xfile == null || !context.mounted) return;
+                    final ext = xfile.name.split('.').last.toLowerCase();
+                    const allowed = {'png', 'jpg', 'jpeg', 'webp', 'gif'};
+                    if (!allowed.contains(ext)) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Unsupported image format. Please choose PNG, JPG, WEBP, or GIF.')),
+                      );
+                      return;
+                    }
+                    final byteSize = await xfile.length();
+                    if (!context.mounted) return;
+                    if (byteSize > 10 * 1024 * 1024) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Wallpaper image must be under 10 MB.')),
+                      );
+                      return;
+                    }
                     final provider = Provider.of<WallpaperProvider>(context, listen: false);
                     final config = currentConfig.copyWith(
                       type: WallpaperType.customFile,

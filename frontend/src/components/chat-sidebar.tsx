@@ -612,7 +612,7 @@ export default function ChatSidebar({
             </button>
 
             {showSelectionMenu && (
-              <div ref={selectionMenuRef} className="absolute right-0 top-12 z-50 w-44 rounded-xl border border-[var(--theme-border-color)] bg-[#111b21] p-1 shadow-2xl text-left">
+              <div ref={selectionMenuRef} className="absolute right-0 top-12 z-50 w-44 rounded-xl border border-[var(--theme-border-color)] bg-[var(--theme-surface)] p-1 shadow-2xl text-left text-[var(--theme-text-primary)]">
                 <button onClick={deleteSelectedChats} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs text-red-400 hover:bg-red-500/10 cursor-pointer">
                   <Trash2 className="h-3.5 w-3.5" /> Delete Chat
                 </button>
@@ -678,8 +678,8 @@ export default function ChatSidebar({
               <MoreVertical className="h-5 w-5" />
             </button>
             {showHeaderMenu && (
-              <div ref={headerMenuRef} className="absolute right-0 top-10 z-50 w-48 rounded-xl border border-[var(--theme-border-color)] bg-[#111b21] p-1 shadow-2xl text-left">
-                <button onClick={() => { setShowGroupDialog(true); setShowHeaderMenu(false); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs hover:bg-[var(--theme-bg-sidebar-item-hover)] cursor-pointer text-slate-200">
+              <div ref={headerMenuRef} className="absolute right-0 top-10 z-50 w-48 rounded-xl border border-[var(--theme-border-color)] bg-[var(--theme-surface)] p-1 shadow-2xl text-left text-[var(--theme-text-primary)]">
+                <button onClick={() => { setShowGroupDialog(true); setShowHeaderMenu(false); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs hover:bg-[var(--theme-bg-sidebar-item-hover)] cursor-pointer text-[var(--theme-text-primary)]">
                   <Users className="h-3.5 w-3.5 text-[var(--theme-accent)]" /> New Group
                 </button>
                 <button
@@ -689,24 +689,24 @@ export default function ChatSidebar({
                     setShowStarredModal(true);
                     setShowHeaderMenu(false);
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs hover:bg-[var(--theme-bg-sidebar-item-hover)] cursor-pointer text-slate-200"
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs hover:bg-[var(--theme-bg-sidebar-item-hover)] cursor-pointer text-[var(--theme-text-primary)]"
                 >
                   <Star className="h-3.5 w-3.5 text-amber-500" /> Starred Chats & Media
                 </button>
-                <button onClick={() => { setSettingsTab("profile"); setShowSettings(true); setShowHeaderMenu(false); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs hover:bg-[var(--theme-bg-sidebar-item-hover)] cursor-pointer text-slate-200">
-                  <UserIcon className="h-3.5 w-3.5 text-slate-400" /> Profile Settings
+                <button onClick={() => { setSettingsTab("profile"); setShowSettings(true); setShowHeaderMenu(false); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs hover:bg-[var(--theme-bg-sidebar-item-hover)] cursor-pointer text-[var(--theme-text-primary)]">
+                  <UserIcon className="h-3.5 w-3.5 text-[var(--theme-text-secondary)]" /> Profile Settings
                 </button>
-                <button onClick={() => { setSettingsTab("display"); setShowSettings(true); setShowHeaderMenu(false); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs hover:bg-[var(--theme-bg-sidebar-item-hover)] cursor-pointer text-slate-200">
-                  <Settings className="h-3.5 w-3.5 text-slate-400" /> Display Settings
+                <button onClick={() => { setSettingsTab("display"); setShowSettings(true); setShowHeaderMenu(false); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs hover:bg-[var(--theme-bg-sidebar-item-hover)] cursor-pointer text-[var(--theme-text-primary)]">
+                  <Settings className="h-3.5 w-3.5 text-[var(--theme-text-secondary)]" /> Display Settings
                 </button>
-                <button onClick={() => { setSettingsTab("privacy"); setShowSettings(true); setShowHeaderMenu(false); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs hover:bg-[var(--theme-bg-sidebar-item-hover)] cursor-pointer text-slate-200">
-                  <Settings className="h-3.5 w-3.5 text-slate-400" /> Privacy Settings
+                <button onClick={() => { setSettingsTab("privacy"); setShowSettings(true); setShowHeaderMenu(false); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs hover:bg-[var(--theme-bg-sidebar-item-hover)] cursor-pointer text-[var(--theme-text-primary)]">
+                  <Settings className="h-3.5 w-3.5 text-[var(--theme-text-secondary)]" /> Privacy Settings
                 </button>
-                <button onClick={() => { setSettingsTab("audio"); setShowSettings(true); setShowHeaderMenu(false); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs hover:bg-[var(--theme-bg-sidebar-item-hover)] cursor-pointer text-slate-200">
-                  <Settings className="h-3.5 w-3.5 text-slate-400" /> Audio Settings
+                <button onClick={() => { setSettingsTab("audio"); setShowSettings(true); setShowHeaderMenu(false); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs hover:bg-[var(--theme-bg-sidebar-item-hover)] cursor-pointer text-[var(--theme-text-primary)]">
+                  <Settings className="h-3.5 w-3.5 text-[var(--theme-text-secondary)]" /> Audio Settings
                 </button>
-                <button onClick={() => { setSettingsTab("lock"); setShowSettings(true); setShowHeaderMenu(false); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs hover:bg-[var(--theme-bg-sidebar-item-hover)] cursor-pointer text-slate-200">
-                  <Settings className="h-3.5 w-3.5 text-slate-400" /> App Lock Settings
+                <button onClick={() => { setSettingsTab("lock"); setShowSettings(true); setShowHeaderMenu(false); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs hover:bg-[var(--theme-bg-sidebar-item-hover)] cursor-pointer text-[var(--theme-text-primary)]">
+                  <Settings className="h-3.5 w-3.5 text-[var(--theme-text-secondary)]" /> App Lock Settings
                 </button>
                 <button onClick={() => { logout(); setShowHeaderMenu(false); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs hover:bg-[var(--theme-bg-sidebar-item-hover)] cursor-pointer text-red-400">
                   <LogOut className="h-3.5 w-3.5" /> Switch Account

@@ -32,10 +32,14 @@ import {
   ChevronRight,
   ShieldAlert,
   Fingerprint,
+  Sun,
+  Moon,
+  Clock,
+  RotateCcw,
 } from "lucide-react";
 import { useAuth, API_URL } from "@/context/auth-context";
 import { useTheme } from "@/context/theme-context";
-import { DOLSYX_THEMES } from "@/utils/dolsyx-themes";
+import { DOLSYX_THEMES, DOLSYX_APP_ICONS } from "@/utils/dolsyx-themes";
 import { SoundEngine } from "@/utils/sound";
 import { getAvatarUrl } from "@/utils/avatar";
 import Cropper from "react-easy-crop";
@@ -66,7 +70,29 @@ export default function SettingsPanel({
   initialTab = "profile",
 }: SettingsPanelProps) {
   const { user, token, logout, updateUser } = useAuth();
-  const { theme, setTheme, fontSize, setFontSize, currentTheme } = useTheme();
+  const {
+    theme,
+    setTheme,
+    themeMode,
+    setThemeMode,
+    scheduleStart,
+    scheduleEnd,
+    setSchedule,
+    previewThemeId,
+    previewTheme,
+    cancelPreview,
+    applyPreviewedTheme,
+    resetAppearance,
+    fontSize,
+    setFontSize,
+    displayDensity,
+    setDisplayDensity,
+    appIcon,
+    setAppIcon,
+    currentTheme,
+    syncStatus,
+  } = useTheme();
+  const [showAllThemes, setShowAllThemes] = useState(false);
 
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
 
@@ -435,7 +461,7 @@ export default function SettingsPanel({
 
   const navItems: { id: SettingsTab; label: string; icon: any; subtitle: string }[] = [
     { id: "profile", label: "Profile", icon: User, subtitle: "Name, photo, status & QR code" },
-    { id: "appearance", label: "Chats & Themes", icon: Palette, subtitle: "26 Android themes, wallpapers & font" },
+    { id: "appearance", label: "Appearance", icon: Palette, subtitle: "Themes, wallpapers, app icon & typography" },
     { id: "devices", label: "Linked Devices", icon: Laptop, subtitle: "Web, Desktop, and active QR sessions" },
     { id: "lock", label: "Chat Lock & Secret Code", icon: Lock, subtitle: "Passphrase and hide locked chats" },
     { id: "audio", label: "Notifications & Audio", icon: Volume2, subtitle: "Tones, ringtones & custom MP3" },
@@ -739,18 +765,129 @@ export default function SettingsPanel({
           </div>
         )}
 
-        {/* ── APPEARANCE & THEMES (26 Built-In Themes Parity) ───────── */}
+        {/* ── APPEARANCE & THEMES STUDIO ──────────────────────────────── */}
         {resolvedActive === "appearance" && (
           <div className="space-y-6 animate-fade-in">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="text-xl font-extrabold">Chats, Themes & Wallpapers</h3>
+                <h3 className="text-xl font-extrabold">Appearance</h3>
                 <p className="text-xs text-[var(--theme-text-secondary)]">
-                  Pick from all 26 DOLSYX Android themes or configure wallpapers.
+                  Theme mode, gallery, chat wallpaper, app icon &amp; typography{" "}
+                  <span className="ml-1.5 inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--theme-primary)]/15 text-[var(--theme-primary)]">
+                    {syncStatus === "synced" ? "Synced across devices" : syncStatus === "syncing" ? "Syncing..." : "Saved locally"}
+                  </span>
                 </p>
               </div>
 
               <button
+                type="button"
+                onClick={resetAppearance}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-red-500/35 text-red-400 hover:bg-red-500/10 text-xs font-bold transition-all cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Reset Appearance
+              </button>
+            </div>
+
+            {/* Active Preview Banner when previewing before applying */}
+            {previewThemeId && (
+              <div className="p-4 rounded-2xl border-2 border-[var(--theme-primary)] bg-[var(--theme-primary)]/10 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold text-[var(--theme-primary)]">
+                    Previewing: {currentTheme.name}
+                  </p>
+                  <p className="text-[11px] text-[var(--theme-text-secondary)]">
+                    Tap Apply to keep this theme across all chats and sync to your account.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={cancelPreview}
+                    className="px-3 py-1.5 rounded-xl border border-[var(--theme-border-color)] text-xs font-bold hover:bg-white/10 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={applyPreviewedTheme}
+                    className="px-4 py-1.5 rounded-xl bg-[var(--theme-primary)] text-white text-xs font-bold hover:opacity-90 cursor-pointer shadow"
+                  >
+                    Apply Theme
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* 1. Theme Mode (Light / Dark / System / Schedule) */}
+            <div className="p-4 rounded-2xl border border-[var(--theme-border-color)] bg-[var(--theme-bg-sidebar)] space-y-3">
+              <div className="flex items-center justify-between">
+                <h4 className="font-bold text-sm">Theme Mode</h4>
+                <span className="text-[11px] text-[var(--theme-text-secondary)] capitalize">
+                  Active: {currentTheme.isDark ? "Dark" : "Light"}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {([
+                  { id: "light", label: "Light", icon: Sun },
+                  { id: "dark", label: "Dark", icon: Moon },
+                  { id: "system", label: "System Default", icon: Monitor },
+                  { id: "schedule", label: "Schedule", icon: Clock },
+                ] as const).map((m) => {
+                  const Icon = m.icon;
+                  const active = themeMode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setThemeMode(m.id)}
+                      className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                        active
+                          ? "bg-[var(--theme-primary)] text-white border-transparent shadow"
+                          : "border-[var(--theme-border-color)] hover:bg-white/5"
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {themeMode === "schedule" && (
+                <div className="pt-2 flex flex-wrap items-center gap-4 border-t border-[var(--theme-border-color)]">
+                  <label className="flex items-center gap-2 text-xs">
+                    <span className="text-[var(--theme-text-secondary)] font-semibold">Dark starts:</span>
+                    <input
+                      type="time"
+                      value={scheduleStart}
+                      onChange={(e) => setSchedule(e.target.value, scheduleEnd)}
+                      className="px-2.5 py-1 rounded-lg border border-[var(--theme-border-color)] bg-[var(--theme-bg-sidebar-search)] text-xs font-semibold"
+                    />
+                  </label>
+                  <label className="flex items-center gap-2 text-xs">
+                    <span className="text-[var(--theme-text-secondary)] font-semibold">Ends:</span>
+                    <input
+                      type="time"
+                      value={scheduleEnd}
+                      onChange={(e) => setSchedule(scheduleStart, e.target.value)}
+                      className="px-2.5 py-1 rounded-lg border border-[var(--theme-border-color)] bg-[var(--theme-bg-sidebar-search)] text-xs font-semibold"
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+
+            {/* 2. Chat Wallpaper Quick Card */}
+            <div className="p-4 rounded-2xl border border-[var(--theme-border-color)] bg-[var(--theme-bg-sidebar)] flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h4 className="font-bold text-sm">Chat Wallpaper</h4>
+                <p className="text-xs text-[var(--theme-text-secondary)]">
+                  Solid colors, 30 gradients, custom photos, opacity, blur &amp; per-chat overrides.
+                </p>
+              </div>
+              <button
+                type="button"
                 onClick={() => setShowWallpaperModal(true)}
                 className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[var(--theme-primary)] text-white text-xs font-bold hover:opacity-90 transition-all cursor-pointer shadow"
               >
@@ -759,69 +896,147 @@ export default function SettingsPanel({
               </button>
             </div>
 
-            {/* Font Size Selector */}
-            <div className="p-4 rounded-2xl border border-[var(--theme-border-color)] bg-[var(--theme-bg-sidebar)] space-y-2">
-              <h4 className="font-bold text-sm">Font Size Scale</h4>
-              <div className="flex gap-2">
-                {(["small", "medium", "large"] as const).map((size) => (
-                  <button
-                    key={size}
-                    type="button"
-                    onClick={() => setFontSize(size)}
-                    className={`flex-1 py-2 rounded-xl text-xs font-bold capitalize border transition-all cursor-pointer ${
-                      fontSize === size
-                        ? "bg-[var(--theme-primary)] text-white border-transparent shadow"
-                        : "border-[var(--theme-border-color)] hover:bg-white/5"
-                    }`}
-                  >
-                    {size}
-                  </button>
-                ))}
+            {/* 3. Font Size & Display Density */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="p-4 rounded-2xl border border-[var(--theme-border-color)] bg-[var(--theme-bg-sidebar)] space-y-2.5">
+                <h4 className="font-bold text-sm">Font Size</h4>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {([
+                    { id: "small", label: "Small" },
+                    { id: "default", label: "Default" },
+                    { id: "large", label: "Large" },
+                    { id: "xl", label: "XL" },
+                  ] as const).map((sz) => {
+                    const active = fontSize === sz.id || (sz.id === "default" && fontSize === "medium");
+                    return (
+                      <button
+                        key={sz.id}
+                        type="button"
+                        onClick={() => setFontSize(sz.id)}
+                        className={`py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                          active
+                            ? "bg-[var(--theme-primary)] text-white border-transparent shadow"
+                            : "border-[var(--theme-border-color)] hover:bg-white/5"
+                        }`}
+                      >
+                        {sz.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl border border-[var(--theme-border-color)] bg-[var(--theme-bg-sidebar)] space-y-2.5">
+                <h4 className="font-bold text-sm">Display Density</h4>
+                <div className="grid grid-cols-2 gap-2">
+                  {([
+                    { id: "comfortable", label: "Comfortable" },
+                    { id: "compact", label: "Compact" },
+                  ] as const).map((d) => (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => setDisplayDensity(d.id)}
+                      className={`py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                        displayDensity === d.id
+                          ? "bg-[var(--theme-primary)] text-white border-transparent shadow"
+                          : "border-[var(--theme-border-color)] hover:bg-white/5"
+                      }`}
+                    >
+                      {d.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
-            {/* 26 Themes Grid (Matching Android ThemeSettingsScreen with Dual-Bubble Previews) */}
+            {/* 4. App Icon (Web Browser Tab Favicon + PWA Theme Sync) */}
+            <div className="p-4 rounded-2xl border border-[var(--theme-border-color)] bg-[var(--theme-bg-sidebar)] space-y-3">
+              <div>
+                <h4 className="font-bold text-sm">DOLSYX App Icon</h4>
+                <p className="text-[11px] text-[var(--theme-text-secondary)]">
+                  Updates your live browser tab favicon &amp; PWA theme color on Web. Installed Android/iOS icons update inside their native mobile app settings.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {DOLSYX_APP_ICONS.map((icon) => {
+                  const selected = appIcon === icon.id;
+                  return (
+                    <button
+                      key={icon.id}
+                      type="button"
+                      onClick={() => setAppIcon(icon.id)}
+                      className={`flex flex-col items-center p-3 rounded-2xl border text-center transition-all cursor-pointer ${
+                        selected
+                          ? "border-[var(--theme-primary)] bg-[var(--theme-primary)]/12 ring-2 ring-[var(--theme-primary)]/30"
+                          : "border-[var(--theme-border-color)] hover:bg-white/5"
+                      }`}
+                    >
+                      <img
+                        src={icon.svgUrl}
+                        alt={icon.name}
+                        className="w-12 h-12 rounded-xl shadow-md mb-2"
+                      />
+                      <span className="text-xs font-bold leading-tight">{icon.name.replace("DOLSYX ", "")}</span>
+                      <span className="text-[10px] text-[var(--theme-text-secondary)] mt-0.5 line-clamp-1">
+                        {icon.tagline}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 5. Theme Gallery (10 Featured DOLSYX Themes + Expandable Legacy Collection) */}
             <div className="space-y-3">
-              <h4 className="font-extrabold text-sm uppercase text-[var(--theme-text-secondary)]">
-                DOLSYX Themes (26 Built-in Themes)
-              </h4>
+              <div className="flex items-center justify-between">
+                <h4 className="font-extrabold text-sm uppercase text-[var(--theme-text-secondary)]">
+                  Theme Gallery ({showAllThemes ? DOLSYX_THEMES.length : 10} Themes)
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => setShowAllThemes((v) => !v)}
+                  className="text-xs font-bold text-[var(--theme-primary)] hover:underline cursor-pointer"
+                >
+                  {showAllThemes ? "Show Core 10 Collection" : `View All ${DOLSYX_THEMES.length} Themes`}
+                </button>
+              </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {DOLSYX_THEMES.map((t) => {
-                  const isSelected = currentTheme.id === t.id;
+                {(showAllThemes ? DOLSYX_THEMES : DOLSYX_THEMES.filter((t) => t.isFeatured)).map((t) => {
+                  const isSelected = theme === t.id;
+                  const isPreview = previewThemeId === t.id;
                   return (
                     <div
                       key={t.id}
-                      onClick={() => setTheme(t.id)}
-                      className={`flex flex-col rounded-2xl border-2 p-3 transition-all cursor-pointer group hover:scale-102 shadow-sm ${
+                      className={`flex flex-col rounded-2xl border-2 p-3 transition-all group shadow-sm ${
                         isSelected
-                          ? "border-[var(--theme-primary)] scale-102 ring-2 ring-[var(--theme-primary)]/40 shadow-lg"
+                          ? "border-[var(--theme-primary)] ring-2 ring-[var(--theme-primary)]/40 shadow-lg"
                           : "border-[var(--theme-border-color)] hover:border-white/30"
                       }`}
                       style={{ backgroundColor: t.surfaceColor }}
                     >
-                      {/* Dual-Bubble Preview Screen (Exact Android ThemeSettingsScreen replica) */}
+                      {/* Dual-Bubble Live Preview */}
                       <div
-                        className="w-full h-28 rounded-xl p-2.5 flex flex-col justify-center space-y-2 overflow-hidden mb-3 border border-white/10"
+                        onClick={() => setTheme(t.id)}
+                        className="w-full h-24 rounded-xl p-2.5 flex flex-col justify-center space-y-2 overflow-hidden mb-3 border border-black/10 cursor-pointer"
                         style={{ backgroundColor: t.backgroundColor }}
                       >
-                        {/* Receiver Bubble */}
                         <div
-                          className="self-start max-w-[80%] rounded-xl rounded-bl-none px-3 py-1.5 text-[11px] shadow"
-                          style={{ backgroundColor: t.bubbleReceiver, color: t.textPrimary }}
+                          className="self-start max-w-[80%] rounded-xl rounded-bl-none px-3 py-1.5 text-[11px] shadow-xs"
+                          style={{ backgroundColor: t.bubbleReceiver, color: t.bubbleReceiverText || t.textPrimary }}
                         >
-                          Hello there! ✨
+                          Clean &amp; readable!
                         </div>
-                        {/* Sender Bubble */}
                         <div
-                          className="self-end max-w-[80%] rounded-xl rounded-br-none px-3 py-1.5 text-[11px] font-semibold shadow"
-                          style={{ backgroundColor: t.bubbleSender, color: t.textPrimary }}
+                          className="self-end max-w-[80%] rounded-xl rounded-br-none px-3 py-1.5 text-[11px] font-semibold shadow-xs"
+                          style={{ backgroundColor: t.bubbleSender, color: t.bubbleSenderText || t.textPrimary }}
                         >
-                          DOLSYX theme active! 🚀
+                          {t.name}
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between px-1">
+                      <div className="flex items-center justify-between gap-2 px-1">
                         <div>
                           <p className="font-extrabold text-sm" style={{ color: t.textPrimary }}>
                             {t.name}
@@ -830,14 +1045,26 @@ export default function SettingsPanel({
                             {t.isDark ? "Dark Theme" : "Light Theme"}
                           </p>
                         </div>
-                        {isSelected && (
-                          <div
-                            className="px-2.5 py-1 rounded-full text-[10px] font-bold text-white shadow"
+                        <div className="flex items-center gap-1.5">
+                          {!isSelected && (
+                            <button
+                              type="button"
+                              onClick={() => previewTheme(t.id)}
+                              className="px-2.5 py-1 rounded-lg text-[10px] font-bold border border-black/15 cursor-pointer hover:opacity-80"
+                              style={{ color: t.textPrimary, backgroundColor: t.backgroundColor }}
+                            >
+                              {isPreview ? "Previewing" : "Preview"}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setTheme(t.id)}
+                            className="px-2.5 py-1 rounded-full text-[10px] font-bold text-white shadow cursor-pointer"
                             style={{ backgroundColor: t.primaryColor }}
                           >
-                            Active
-                          </div>
-                        )}
+                            {isSelected ? "Active" : "Apply"}
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );

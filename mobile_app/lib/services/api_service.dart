@@ -1044,6 +1044,57 @@ class ApiService {
     } catch (_) {}
     return null;
   }
+
+  // ==========================================
+  // CROSS-PLATFORM APPEARANCE PREFERENCES SYNC
+  // ==========================================
+
+  Future<Map<String, dynamic>?> getAppearancePreferences() async {
+    try {
+      final token = await getToken();
+      if (token == null) return null;
+      final response = await _client
+          .get(
+            Uri.parse('$baseUrl/auth/preferences/appearance'),
+            headers: authHeaders(token),
+          )
+          .timeout(const Duration(seconds: 8));
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic>) {
+          return decoded;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<Map<String, dynamic>?> updateAppearancePreferences(
+    Map<String, dynamic> prefs, {
+    bool force = false,
+  }) async {
+    try {
+      final token = await getToken();
+      if (token == null) return null;
+      final response = await _client
+          .put(
+            Uri.parse('$baseUrl/auth/preferences/appearance'),
+            headers: authHeaders(token),
+            body: jsonEncode({
+              'appearancePreferences': prefs,
+              'force': force,
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic>) {
+          return decoded;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
 }
 
 

@@ -8,6 +8,7 @@ import 'privacy_settings_screen.dart';
 import 'account_settings_screen.dart';
 import 'help_settings_screen.dart';
 import 'app_lock_screen.dart';
+import 'appearance_settings_screen.dart';
 import 'chat_settings_screen.dart';
 import 'notification_settings_screen.dart';
 import 'storage_settings_screen.dart';
@@ -73,6 +74,9 @@ class SettingsScreen extends StatelessWidget {
             }),
             _buildSettingItem(context, Icons.lock, 'Privacy', 'Block contacts, disappearing messages', () {
               Navigator.push(context, MaterialPageRoute(builder: (_) => const PrivacySettingsScreen()));
+            }),
+            _buildSettingItem(context, Icons.palette_rounded, 'Appearance', 'Light, Dark, Themes, App Icon & Font', () {
+              Navigator.push(context, MaterialPageRoute(builder: (_) => const AppearanceSettingsScreen()));
             }),
             _buildSettingItem(context, Icons.chat, 'Chats', 'Theme, wallpapers, chat history', () {
               Navigator.push(context, MaterialPageRoute(builder: (_) => const ChatSettingsScreen()));

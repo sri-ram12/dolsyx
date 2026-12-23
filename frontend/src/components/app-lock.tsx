@@ -139,14 +139,14 @@ export default function AppLock({ onUnlock }: AppLockProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-[99999] flex flex-col items-center justify-center bg-slate-950 px-4">
-      <div className="w-full max-w-md space-y-8 rounded-2xl border border-zinc-900 bg-slate-900/40 p-8 shadow-2xl backdrop-blur-xl text-center">
+    <div className="fixed inset-0 z-[99999] flex flex-col items-center justify-center bg-[var(--theme-bg-main)] px-4">
+      <div className="w-full max-w-md space-y-8 rounded-2xl border border-[var(--theme-border-color)] bg-[var(--theme-surface)] p-8 shadow-2xl backdrop-blur-xl text-center">
         <div className="flex flex-col items-center">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-cyan-600/10 text-cyan-400 border border-cyan-500/20 shadow-md">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--theme-accent)]/15 text-[var(--theme-accent)] border border-[var(--theme-accent)]/25 shadow-md">
             <Lock className="h-7 w-7" />
           </div>
-          <h2 className="mt-6 text-2xl font-black text-white">App Locked</h2>
-          <p className="mt-2 text-xs text-slate-400">Enter your secure PIN to access DOLSYX Messenger</p>
+          <h2 className="mt-6 text-2xl font-black text-[var(--theme-text-primary)]">App Locked</h2>
+          <p className="mt-2 text-xs text-[var(--theme-text-secondary)]">Enter your secure PIN to access DOLSYX Messenger</p>
         </div>
 
         {error && (
@@ -168,7 +168,7 @@ export default function AppLock({ onUnlock }: AppLockProps) {
               value={pinDigits[idx] || ""}
               onChange={(e) => handleDigitChange(idx, e.target.value)}
               onKeyDown={(e) => handleKeyDown(idx, e)}
-              className="h-12 w-12 text-center text-xl font-bold rounded-xl border border-zinc-800 bg-slate-950 text-white focus:border-cyan-500 focus:outline-none transition-all"
+              className="h-12 w-12 text-center text-xl font-bold rounded-xl border border-[var(--theme-border-color)] bg-[var(--theme-bg-sidebar-search)] text-[var(--theme-text-primary)] focus:border-[var(--theme-accent)] focus:outline-none transition-all"
             />
           ))}
         </div>
@@ -176,7 +176,7 @@ export default function AppLock({ onUnlock }: AppLockProps) {
         <div className="pt-2">
           <button
             onClick={togglePinLength}
-            className="text-[10px] font-bold text-slate-400 hover:text-white transition-colors cursor-pointer"
+            className="text-[10px] font-bold text-[var(--theme-text-secondary)] hover:text-[var(--theme-text-primary)] transition-colors cursor-pointer"
           >
             Switch to {pinLength === 4 ? "6" : "4"}-digit PIN entry
           </button>

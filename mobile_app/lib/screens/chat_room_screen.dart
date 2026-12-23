@@ -4920,6 +4920,15 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                       ),
               ),
             ),
+          if (wallpaperConfig.type == WallpaperType.customFile)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Container(
+                  color: (themeProvider.currentTheme.isDark ? Colors.black : Colors.white)
+                      .withValues(alpha: 0.14),
+                ),
+              ),
+            ),
           Column(
             children: [
           if (_pinnedMessage != null)

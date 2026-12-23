@@ -3,13 +3,24 @@ import 'package:flutter/material.dart';
 class AppTheme {
   static bool isDark = false;
 
-  static Color primaryColor = const Color(0xFF607D8B); // Slate Gray
-  static Color backgroundColor = const Color(0xFFECEFF1);
+  static Color primaryColor = const Color(0xFF0EA57A); // DOLSYX Emerald
+  static Color secondaryColor = const Color(0xFF10B981);
+  static Color backgroundColor = const Color(0xFFF4F7FA);
   static Color surfaceColor = const Color(0xFFFFFFFF);
-  static Color textPrimary = const Color(0xFF263238);
-  static Color textSecondary = const Color(0xFF455A64);
-  static Color bubbleSender = const Color(0xFFCFD8DC);
+  static Color cardColor = const Color(0xFFFFFFFF);
+  static Color navColor = const Color(0xFFF8FAFC);
+  static Color textPrimary = const Color(0xFF0F172A);
+  static Color textSecondary = const Color(0xFF475569);
+  static Color iconColor = const Color(0xFF334155);
+  static Color bubbleSender = const Color(0xFFD1FAE5);
   static Color bubbleReceiver = const Color(0xFFFFFFFF);
+  static Color borderColor = const Color(0xFFE2E8F0);
+  static Color dividerColor = const Color(0xFFE2E8F0);
+  static Color inputBarColor = const Color(0xFFFFFFFF);
+  static Color errorColor = const Color(0xFFDC2626);
+  static Color successColor = const Color(0xFF059669);
+  static Color warningColor = const Color(0xFFD97706);
+  static double cornerRadius = 14.0;
 
   static ThemeData get themeData {
     return ThemeData(

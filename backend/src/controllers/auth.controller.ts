@@ -323,6 +323,190 @@ export const verifyOtp = async (req: Request, res: Response): Promise<void> => {
 };
 
 // Retrieve currently authenticated user context details
+const ALLOWED_THEMES_DEFAULT = {
+  themeMode: "light",
+  selectedTheme: "dolsyx_original",
+  accentColor: "#10B981",
+  wallpaperMode: "default",
+  globalWallpaper: { type: "default", value: "", opacity: 1.0, blur: 0 },
+  chatWallpapers: {} as Record<string, any>,
+  appIcon: "original",
+  fontSize: "default",
+  displayDensity: "comfortable",
+  scheduleEnabled: false,
+  scheduleStart: "22:00",
+  scheduleEnd: "07:00",
+  updatedAt: 0,
+};
+
+let appearanceTableReady = false;
+async function ensureAppearanceTable(): Promise<void> {
+  if (appearanceTableReady) return;
+  try {
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "UserAppearancePreference" (
+        "userId" TEXT PRIMARY KEY,
+        "preferences" TEXT NOT NULL,
+        "updatedAt" BIGINT NOT NULL
+      )
+    `);
+    appearanceTableReady = true;
+  } catch (_) {}
+}
+
+function sanitizeWallpaperEntry(wp: any): any {
+  if (!wp || typeof wp !== "object") return { type: "default", value: "", opacity: 1.0, blur: 0 };
+  const allowedTypes = new Set(["default", "none", "solid", "solidColor", "pattern", "custom", "customFile"]);
+  const wpType = allowedTypes.has(String(wp.type)) ? String(wp.type) : "default";
+  let value = typeof wp.value === "string" ? wp.value : "";
+
+  if ((wpType === "custom" || wpType === "customFile") && value) {
+    const isValidDataUri = /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(value);
+    const isValidHttpOrLocal = /^(https?:\/\/|\/uploads\/|file:\/\/|\/data\/|\/storage\/)/i.test(value);
+    if (!isValidDataUri && !isValidHttpOrLocal) {
+      value = "";
+    }
+    // Keep synced Postgres payloads compact; oversized local-only data URIs stay on the local device
+    if (isValidDataUri && value.length > 1_500_000) {
+      value = "";
+    }
+  }
+
+  return {
+    type: wpType,
+    value,
+    opacity: typeof wp.opacity === "number" ? Math.min(1, Math.max(0.05, wp.opacity)) : 1.0,
+    blur: typeof wp.blur === "number" ? Math.min(20, Math.max(0, wp.blur)) : 0,
+    brightness: typeof wp.brightness === "number" ? Math.min(1.5, Math.max(0.2, wp.brightness)) : 1.0,
+  };
+}
+
+function sanitizeAppearancePayload(raw: any): Record<string, any> {
+  const input = raw && typeof raw === "object" ? raw : {};
+  const allowedModes = new Set(["light", "dark", "system", "schedule"]);
+  const allowedFontSizes = new Set(["small", "default", "medium", "large", "xl"]);
+  const allowedDensities = new Set(["comfortable", "compact"]);
+  const allowedIcons = new Set(["original", "neon", "midnight", "minimal", "gradient", "premium", "glass", "amoled"]);
+
+  const rawChatWps = input.chatWallpapers && typeof input.chatWallpapers === "object" ? input.chatWallpapers : {};
+  const cleanChatWps: Record<string, any> = {};
+  for (const [k, v] of Object.entries(rawChatWps).slice(0, 200)) {
+    if (typeof k === "string" && k.length > 0 && k.length < 128) {
+      cleanChatWps[k] = sanitizeWallpaperEntry(v);
+    }
+  }
+
+  const timeRegex = /^([01]\d|2[0-3]):[0-5]\d$/;
+  const fontSizeRaw = String(input.fontSize || "default");
+  const normalizedFontSize = fontSizeRaw === "medium" ? "default" : (allowedFontSizes.has(fontSizeRaw) ? fontSizeRaw : "default");
+
+  return {
+    themeMode: allowedModes.has(String(input.themeMode)) ? String(input.themeMode) : ALLOWED_THEMES_DEFAULT.themeMode,
+    selectedTheme: typeof input.selectedTheme === "string" && input.selectedTheme.length > 0 && input.selectedTheme.length <= 64
+      ? input.selectedTheme
+      : ALLOWED_THEMES_DEFAULT.selectedTheme,
+    accentColor: typeof input.accentColor === "string" && /^#[0-9A-Fa-f]{6,8}$/.test(input.accentColor)
+      ? input.accentColor
+      : ALLOWED_THEMES_DEFAULT.accentColor,
+    wallpaperMode: input.wallpaperMode === "per_chat" ? "per_chat" : "global",
+    globalWallpaper: sanitizeWallpaperEntry(input.globalWallpaper),
+    chatWallpapers: cleanChatWps,
+    appIcon: allowedIcons.has(String(input.appIcon)) ? String(input.appIcon) : ALLOWED_THEMES_DEFAULT.appIcon,
+    fontSize: normalizedFontSize,
+    displayDensity: allowedDensities.has(String(input.displayDensity)) ? String(input.displayDensity) : "comfortable",
+    scheduleEnabled: Boolean(input.scheduleEnabled),
+    scheduleStart: timeRegex.test(String(input.scheduleStart || "")) ? String(input.scheduleStart) : "22:00",
+    scheduleEnd: timeRegex.test(String(input.scheduleEnd || "")) ? String(input.scheduleEnd) : "07:00",
+    updatedAt: typeof input.updatedAt === "number" && input.updatedAt > 0 ? input.updatedAt : Date.now(),
+  };
+}
+
+export const getAppearancePreferences = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const userId = req.user!.id;
+    await ensureAppearanceTable();
+
+    const rows = await prisma.$queryRaw<Array<{ preferences: string; updatedAt: bigint }>>`
+      SELECT "preferences", "updatedAt"
+      FROM "UserAppearancePreference"
+      WHERE "userId" = ${userId}
+      LIMIT 1
+    `;
+
+    if (rows.length === 0) {
+      res.json({ appearancePreferences: ALLOWED_THEMES_DEFAULT, exists: false });
+      return;
+    }
+
+    let parsed: Record<string, any> = { ...ALLOWED_THEMES_DEFAULT };
+    try {
+      parsed = sanitizeAppearancePayload(JSON.parse(rows[0]!.preferences));
+      parsed.updatedAt = Number(rows[0]!.updatedAt);
+    } catch (_) {}
+
+    res.json({ appearancePreferences: parsed, exists: true });
+  } catch (error) {
+    console.error("getAppearancePreferences error:", error);
+    res.status(500).json({ message: "Failed to load appearance preferences" });
+  }
+};
+
+export const updateAppearancePreferences = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const userId = req.user!.id;
+    const incoming = req.body?.appearancePreferences || req.body;
+    const force = Boolean(req.body?.force);
+
+    await ensureAppearanceTable();
+
+    const sanitized = sanitizeAppearancePayload(incoming);
+    const incomingTs = Number(sanitized.updatedAt || Date.now());
+
+    const existing = await prisma.$queryRaw<Array<{ preferences: string; updatedAt: bigint }>>`
+      SELECT "preferences", "updatedAt"
+      FROM "UserAppearancePreference"
+      WHERE "userId" = ${userId}
+      LIMIT 1
+    `;
+
+    if (!force && existing.length > 0) {
+      const serverTs = Number(existing[0]!.updatedAt);
+      if (serverTs > incomingTs) {
+        let serverPrefs: Record<string, any> = { ...ALLOWED_THEMES_DEFAULT };
+        try {
+          serverPrefs = sanitizeAppearancePayload(JSON.parse(existing[0]!.preferences));
+          serverPrefs.updatedAt = serverTs;
+        } catch (_) {}
+        res.status(200).json({
+          appearancePreferences: serverPrefs,
+          conflict: true,
+          resolvedBy: "server_newer",
+        });
+        return;
+      }
+    }
+
+    const finalTs = Math.max(Date.now(), incomingTs);
+    sanitized.updatedAt = finalTs;
+    const serialized = JSON.stringify(sanitized);
+
+    await prisma.$executeRaw`
+      INSERT INTO "UserAppearancePreference" ("userId", "preferences", "updatedAt")
+      VALUES (${userId}, ${serialized}, ${BigInt(finalTs)})
+      ON CONFLICT ("userId")
+      DO UPDATE SET "preferences" = EXCLUDED."preferences", "updatedAt" = EXCLUDED."updatedAt"
+    `;
+
+    res.status(200).json({
+      appearancePreferences: sanitized,
+      conflict: false,
+    });
+  } catch (error) {
+    console.error("updateAppearancePreferences error:", error);
+    res.status(500).json({ message: "Failed to save appearance preferences" });
+  }
+};
+
 export const getMe = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     if (!req.user) {

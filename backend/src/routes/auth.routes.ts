@@ -33,6 +33,8 @@ import {
   setAccountPassword,
   changeAccountPassword,
   checkHasPassword,
+  getAppearancePreferences,
+  updateAppearancePreferences,
 } from "../controllers/auth.controller.js";
 import { authenticateToken } from "../middleware/auth.middleware.js";
 import { authRateLimiter, otpRateLimiter } from "../middleware/rateLimit.middleware.js";
@@ -49,6 +51,8 @@ router.post("/resend-otp", otpRateLimiter, resendOtp as any);
 router.post("/logout", authenticateToken as any, logout as any);
 router.get("/me", authenticateToken as any, getMe as any);
 router.put("/profile", authenticateToken as any, updateProfile as any);
+router.get("/preferences/appearance", authenticateToken as any, getAppearancePreferences as any);
+router.put("/preferences/appearance", authenticateToken as any, updateAppearancePreferences as any);
 
 // Google OAuth 2.0 / OpenID Connect Routes
 router.get("/google", initiateGoogleAuth as any);

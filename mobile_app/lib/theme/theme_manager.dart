@@ -1,9 +1,203 @@
 import 'package:flutter/material.dart';
 import 'chat_theme_model.dart';
 
+class DolsyxAppIconOption {
+  final String id;
+  final String name;
+  final String tagline;
+  final Color bgStart;
+  final Color bgEnd;
+  final Color bubbleColor;
+  final Color markColor;
+
+  const DolsyxAppIconOption({
+    required this.id,
+    required this.name,
+    required this.tagline,
+    required this.bgStart,
+    required this.bgEnd,
+    required this.bubbleColor,
+    required this.markColor,
+  });
+}
+
 class ThemeManager {
+  static const List<DolsyxAppIconOption> appIcons = [
+    DolsyxAppIconOption(id: 'original', name: 'DOLSYX Original', tagline: 'Signature emerald shield', bgStart: Color(0xFF10B981), bgEnd: Color(0xFF059669), bubbleColor: Color(0xFFFFFFFF), markColor: Color(0xFF065F46)),
+    DolsyxAppIconOption(id: 'neon', name: 'DOLSYX Neon', tagline: 'Electric cyan glow', bgStart: Color(0xFF09091A), bgEnd: Color(0xFF180A30), bubbleColor: Color(0xFF00F0FF), markColor: Color(0xFF0A0C20)),
+    DolsyxAppIconOption(id: 'midnight', name: 'DOLSYX Midnight', tagline: 'Deep slate & sky', bgStart: Color(0xFF0F172A), bgEnd: Color(0xFF1E293B), bubbleColor: Color(0xFF38BDF8), markColor: Color(0xFF0F172A)),
+    DolsyxAppIconOption(id: 'minimal', name: 'DOLSYX Minimal', tagline: 'Monochrome crisp', bgStart: Color(0xFFF8FAFC), bgEnd: Color(0xFFE2E8F0), bubbleColor: Color(0xFF0F172A), markColor: Color(0xFFFFFFFF)),
+    DolsyxAppIconOption(id: 'gradient', name: 'DOLSYX Gradient', tagline: 'Violet to rose prism', bgStart: Color(0xFF7C3AED), bgEnd: Color(0xFFEC4899), bubbleColor: Color(0xFFFFFFFF), markColor: Color(0xFF6D28D9)),
+    DolsyxAppIconOption(id: 'premium', name: 'DOLSYX Premium', tagline: 'Obsidian & gold', bgStart: Color(0xFF18181B), bgEnd: Color(0xFF09090B), bubbleColor: Color(0xFFF5C451), markColor: Color(0xFF18181B)),
+    DolsyxAppIconOption(id: 'glass', name: 'DOLSYX Glass', tagline: 'Frosted azure sheen', bgStart: Color(0xFF0284C7), bgEnd: Color(0xFF6366F1), bubbleColor: Color(0xFFFFFFFF), markColor: Color(0xFF1E3A8A)),
+    DolsyxAppIconOption(id: 'amoled', name: 'DOLSYX AMOLED', tagline: 'Pure black & emerald', bgStart: Color(0xFF000000), bgEnd: Color(0xFF0A0A0A), bubbleColor: Color(0xFF22C55E), markColor: Color(0xFF000000)),
+  ];
+
   static const List<ChatThemeModel> builtInThemes = [
-    // 1. WhatsApp Green (Default)
+    // ── 10 FEATURED DOLSYX COLLECTION THEMES ──────────────────────────
+    ChatThemeModel(
+      id: 'dolsyx_original',
+      name: 'DOLSYX Original',
+      isFeatured: true,
+      primaryColor: Color(0xFF0EA57A),
+      secondaryColor: Color(0xFF10B981),
+      accentColor: Color(0xFF0EA57A),
+      backgroundColor: Color(0xFFF4F7FA),
+      surfaceColor: Color(0xFFFFFFFF),
+      cardBackground: Color(0xFFFFFFFF),
+      navBackground: Color(0xFFF8FAFC),
+      bubbleSender: Color(0xFFD1FAE5),
+      bubbleReceiver: Color(0xFFFFFFFF),
+      textPrimary: Color(0xFF0F172A),
+      textSecondary: Color(0xFF475569),
+      iconColor: Color(0xFF334155),
+      inputBarColor: Color(0xFFFFFFFF),
+      dividerColor: Color(0xFFE2E8F0),
+      borderColor: Color(0xFFE2E8F0),
+    ),
+    ChatThemeModel(
+      id: 'midnight_black',
+      name: 'Midnight Black',
+      isFeatured: true,
+      primaryColor: Color(0xFF10B981),
+      secondaryColor: Color(0xFF34D399),
+      accentColor: Color(0xFF10B981),
+      backgroundColor: Color(0xFF12171D),
+      surfaceColor: Color(0xFF1B222B),
+      cardBackground: Color(0xFF1F2732),
+      navBackground: Color(0xFF161C24),
+      bubbleSender: Color(0xFF065F46),
+      bubbleReceiver: Color(0xFF222B36),
+      textPrimary: Color(0xFFF1F5F9),
+      textSecondary: Color(0xFF94A3B8),
+      iconColor: Color(0xFFCBD5E1),
+      inputBarColor: Color(0xFF1B222B),
+      dividerColor: Color(0xFF2B3544),
+      borderColor: Color(0xFF2B3544),
+    ),
+    ChatThemeModel(
+      id: 'ocean_blue',
+      name: 'Ocean Blue',
+      isFeatured: true,
+      primaryColor: Color(0xFF0284C7),
+      secondaryColor: Color(0xFF38BDF8),
+      backgroundColor: Color(0xFFEFF6FF),
+      surfaceColor: Color(0xFFFFFFFF),
+      bubbleSender: Color(0xFFBAE6FD),
+      bubbleReceiver: Color(0xFFFFFFFF),
+      textPrimary: Color(0xFF0F172A),
+      textSecondary: Color(0xFF0369A1),
+      inputBarColor: Color(0xFFFFFFFF),
+      dividerColor: Color(0xFFDBEAFE),
+    ),
+    ChatThemeModel(
+      id: 'emerald_green',
+      name: 'Emerald Green',
+      isFeatured: true,
+      primaryColor: Color(0xFF059669),
+      secondaryColor: Color(0xFF34D399),
+      backgroundColor: Color(0xFFECFDF5),
+      surfaceColor: Color(0xFFFFFFFF),
+      bubbleSender: Color(0xFFA7F3D0),
+      bubbleReceiver: Color(0xFFFFFFFF),
+      textPrimary: Color(0xFF064E3B),
+      textSecondary: Color(0xFF047857),
+      inputBarColor: Color(0xFFFFFFFF),
+      dividerColor: Color(0xFFD1FAE5),
+    ),
+    ChatThemeModel(
+      id: 'royal_purple',
+      name: 'Royal Purple',
+      isFeatured: true,
+      primaryColor: Color(0xFF7C3AED),
+      secondaryColor: Color(0xFFA855F7),
+      backgroundColor: Color(0xFF161124),
+      surfaceColor: Color(0xFF211936),
+      bubbleSender: Color(0xFF5B21B6),
+      bubbleReceiver: Color(0xFF2B2145),
+      textPrimary: Color(0xFFF5F3FF),
+      textSecondary: Color(0xFFC4B5FD),
+      inputBarColor: Color(0xFF211936),
+      dividerColor: Color(0xFF3B2D5E),
+    ),
+    ChatThemeModel(
+      id: 'sunset_orange',
+      name: 'Sunset Orange',
+      isFeatured: true,
+      primaryColor: Color(0xFFEA580C),
+      secondaryColor: Color(0xFFFB923C),
+      backgroundColor: Color(0xFFFFF7ED),
+      surfaceColor: Color(0xFFFFFFFF),
+      bubbleSender: Color(0xFFFED7AA),
+      bubbleReceiver: Color(0xFFFFFFFF),
+      textPrimary: Color(0xFF431407),
+      textSecondary: Color(0xFF9A3412),
+      inputBarColor: Color(0xFFFFFFFF),
+      dividerColor: Color(0xFFFFEDD5),
+    ),
+    ChatThemeModel(
+      id: 'rose_pink',
+      name: 'Rose Pink',
+      isFeatured: true,
+      primaryColor: Color(0xFFDB2777),
+      secondaryColor: Color(0xFFF472B6),
+      backgroundColor: Color(0xFFFDF2F8),
+      surfaceColor: Color(0xFFFFFFFF),
+      bubbleSender: Color(0xFFFBCFE8),
+      bubbleReceiver: Color(0xFFFFFFFF),
+      textPrimary: Color(0xFF500724),
+      textSecondary: Color(0xFF9D174D),
+      inputBarColor: Color(0xFFFFFFFF),
+      dividerColor: Color(0xFFFCE7F3),
+    ),
+    ChatThemeModel(
+      id: 'minimal_grey',
+      name: 'Minimal Grey',
+      isFeatured: true,
+      primaryColor: Color(0xFF475569),
+      secondaryColor: Color(0xFF64748B),
+      backgroundColor: Color(0xFFF1F5F9),
+      surfaceColor: Color(0xFFFFFFFF),
+      bubbleSender: Color(0xFFE2E8F0),
+      bubbleReceiver: Color(0xFFFFFFFF),
+      textPrimary: Color(0xFF0F172A),
+      textSecondary: Color(0xFF475569),
+      inputBarColor: Color(0xFFFFFFFF),
+      dividerColor: Color(0xFFCBD5E1),
+    ),
+    ChatThemeModel(
+      id: 'amoled_black',
+      name: 'AMOLED Black',
+      isFeatured: true,
+      primaryColor: Color(0xFF22C55E),
+      secondaryColor: Color(0xFF4ADE80),
+      backgroundColor: Color(0xFF000000),
+      surfaceColor: Color(0xFF0A0A0D),
+      cardBackground: Color(0xFF101014),
+      bubbleSender: Color(0xFF14532D),
+      bubbleReceiver: Color(0xFF16161B),
+      textPrimary: Color(0xFFFAFAFA),
+      textSecondary: Color(0xFFA1A1AA),
+      inputBarColor: Color(0xFF0A0A0D),
+      dividerColor: Color(0xFF1F1F26),
+    ),
+    ChatThemeModel(
+      id: 'arctic_white',
+      name: 'Arctic White',
+      isFeatured: true,
+      primaryColor: Color(0xFF2563EB),
+      secondaryColor: Color(0xFF60A5FA),
+      backgroundColor: Color(0xFFFAFCFF),
+      surfaceColor: Color(0xFFFFFFFF),
+      bubbleSender: Color(0xFFDBEAFE),
+      bubbleReceiver: Color(0xFFFFFFFF),
+      textPrimary: Color(0xFF0F172A),
+      textSecondary: Color(0xFF64748B),
+      inputBarColor: Color(0xFFFFFFFF),
+      dividerColor: Color(0xFFE2E8F0),
+    ),
+    // ── LEGACY BUILT-IN THEMES (100% BACKWARD COMPATIBLE) ────────────
+    // 1. WhatsApp Green (Default Legacy)
     ChatThemeModel(
       id: 'default_whatsapp',
       name: 'WhatsApp Green',
@@ -17,36 +211,6 @@ class ThemeManager {
       textSecondary: Color(0xFF757575),
       inputBarColor: Color(0xFFFFFFFF),
       dividerColor: Color(0xFFE0E0E0),
-    ),
-    // 2. Midnight Black
-    ChatThemeModel(
-      id: 'midnight_black',
-      name: 'Midnight Black',
-      primaryColor: Color(0xFF1F2C34),
-      secondaryColor: Color(0xFF00A884),
-      backgroundColor: Color(0xFF0B141A),
-      surfaceColor: Color(0xFF1F2C34),
-      bubbleSender: Color(0xFF005C4B),
-      bubbleReceiver: Color(0xFF202C33),
-      textPrimary: Color(0xFFE9EDEF),
-      textSecondary: Color(0xFF8696A0),
-      inputBarColor: Color(0xFF202C33),
-      dividerColor: Color(0xFF2A3942),
-    ),
-    // 3. Ocean Blue
-    ChatThemeModel(
-      id: 'ocean_blue',
-      name: 'Ocean Blue',
-      primaryColor: Color(0xFF0277BD),
-      secondaryColor: Color(0xFF039BE5),
-      backgroundColor: Color(0xFFE1F5FE),
-      surfaceColor: Color(0xFFFFFFFF),
-      bubbleSender: Color(0xFFB3E5FC),
-      bubbleReceiver: Color(0xFFFFFFFF),
-      textPrimary: Color(0xFF000000),
-      textSecondary: Color(0xFF0277BD),
-      inputBarColor: Color(0xFFFFFFFF),
-      dividerColor: Color(0xFFB3E5FC),
     ),
     // 4. Purple Galaxy
     ChatThemeModel(
@@ -62,36 +226,6 @@ class ThemeManager {
       textSecondary: Color(0xFFB39DDB),
       inputBarColor: Color(0xFF2A004F),
       dividerColor: Color(0xFF4527A0),
-    ),
-    // 5. Sunset Orange
-    ChatThemeModel(
-      id: 'sunset_orange',
-      name: 'Sunset Orange',
-      primaryColor: Color(0xFFE65100),
-      secondaryColor: Color(0xFFFF9800),
-      backgroundColor: Color(0xFFFFF3E0),
-      surfaceColor: Color(0xFFFFFFFF),
-      bubbleSender: Color(0xFFFFCC80),
-      bubbleReceiver: Color(0xFFFFFFFF),
-      textPrimary: Color(0xFF3E2723),
-      textSecondary: Color(0xFF8D6E63),
-      inputBarColor: Color(0xFFFFFFFF),
-      dividerColor: Color(0xFFFFE0B2),
-    ),
-    // 6. Rose Pink
-    ChatThemeModel(
-      id: 'rose_pink',
-      name: 'Rose Pink',
-      primaryColor: Color(0xFFC2185B),
-      secondaryColor: Color(0xFFE91E63),
-      backgroundColor: Color(0xFFFCE4EC),
-      surfaceColor: Color(0xFFFFFFFF),
-      bubbleSender: Color(0xFFF8BBD0),
-      bubbleReceiver: Color(0xFFFFFFFF),
-      textPrimary: Color(0xFF880E4F),
-      textSecondary: Color(0xFFC2185B),
-      inputBarColor: Color(0xFFFFFFFF),
-      dividerColor: Color(0xFFF48FB1),
     ),
     // 7. Cyber Neon
     ChatThemeModel(
@@ -395,7 +529,91 @@ class ThemeManager {
     ),
   ];
 
+  static List<ChatThemeModel> get featuredThemes =>
+      builtInThemes.where((t) => t.isFeatured).toList();
+
   static ChatThemeModel getThemeById(String id) {
     return builtInThemes.firstWhere((theme) => theme.id == id, orElse: () => builtInThemes[0]);
+  }
+
+  static bool isScheduleDarkNow(String start, String end, [DateTime? now]) {
+    final dt = now ?? DateTime.now();
+    int parseMin(String hhmm) {
+      final parts = hhmm.split(':');
+      final h = int.tryParse(parts[0]) ?? 0;
+      final m = parts.length > 1 ? (int.tryParse(parts[1]) ?? 0) : 0;
+      return h * 60 + m;
+    }
+
+    final current = dt.hour * 60 + dt.minute;
+    final startMin = parseMin(start);
+    final endMin = parseMin(end);
+    if (startMin == endMin) return false;
+    if (startMin < endMin) return current >= startMin && current < endMin;
+    return current >= startMin || current < endMin;
+  }
+
+  static ChatThemeModel resolveEffectiveTheme({
+    required String selectedThemeId,
+    required String themeMode,
+    required String scheduleStart,
+    required String scheduleEnd,
+    required Brightness platformBrightness,
+  }) {
+    final chosen = getThemeById(selectedThemeId);
+    bool targetDark = chosen.isDark;
+    if (themeMode == 'light') targetDark = false;
+    else if (themeMode == 'dark') targetDark = true;
+    else if (themeMode == 'system') targetDark = platformBrightness == Brightness.dark;
+    else if (themeMode == 'schedule') targetDark = isScheduleDarkNow(scheduleStart, scheduleEnd);
+
+    if (chosen.isDark == targetDark) return chosen;
+
+    final baseDark = getThemeById('midnight_black');
+    final baseLight = getThemeById('dolsyx_original');
+
+    if (targetDark) {
+      return ChatThemeModel(
+        id: chosen.id,
+        name: chosen.name,
+        isFeatured: chosen.isFeatured,
+        primaryColor: chosen.primaryColor,
+        secondaryColor: chosen.secondaryColor,
+        accentColor: chosen.accentColor ?? chosen.primaryColor,
+        backgroundColor: baseDark.backgroundColor,
+        surfaceColor: baseDark.surfaceColor,
+        cardBackground: baseDark.cardBackground,
+        navBackground: baseDark.navBackground,
+        bubbleSender: baseDark.bubbleSender,
+        bubbleReceiver: baseDark.bubbleReceiver,
+        textPrimary: baseDark.textPrimary,
+        textSecondary: baseDark.textSecondary,
+        iconColor: baseDark.iconColor,
+        inputBarColor: baseDark.inputBarColor,
+        dividerColor: baseDark.dividerColor,
+        borderColor: baseDark.borderColor,
+      );
+    }
+
+    return ChatThemeModel(
+      id: chosen.id,
+      name: chosen.name,
+      isFeatured: chosen.isFeatured,
+      primaryColor: chosen.primaryColor,
+      secondaryColor: chosen.secondaryColor,
+      accentColor: chosen.accentColor ?? chosen.primaryColor,
+      backgroundColor: baseLight.backgroundColor,
+      surfaceColor: baseLight.surfaceColor,
+      cardBackground: baseLight.cardBackground,
+      navBackground: baseLight.navBackground,
+      bubbleSender: baseLight.bubbleSender,
+      bubbleReceiver: baseLight.bubbleReceiver,
+      textPrimary: baseLight.textPrimary,
+      textSecondary: baseLight.textSecondary,
+      iconColor: baseLight.iconColor,
+      inputBarColor: baseLight.inputBarColor,
+      dividerColor: baseLight.dividerColor,
+      borderColor: baseLight.borderColor,
+    );
   }
 }

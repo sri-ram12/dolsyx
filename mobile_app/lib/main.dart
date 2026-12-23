@@ -124,12 +124,24 @@ class _DolsyxAppState extends State<DolsyxApp> with WidgetsBindingObserver {
   }
 
   @override
+  void didChangePlatformBrightness() {
+    super.didChangePlatformBrightness();
+    if (!mounted) return;
+    final brightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;
+    Provider.of<ThemeProvider>(context, listen: false).updatePlatformBrightness(brightness);
+  }
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Keep ongoing calls running in background / PiP mode even if app task is detached
     if (state == AppLifecycleState.resumed) {
       final socketService = SocketService();
       if (!socketService.isConnected) {
         socketService.reconnectIfDisconnected();
+      }
+      if (mounted) {
+        final brightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;
+        Provider.of<ThemeProvider>(context, listen: false).updatePlatformBrightness(brightness);
       }
     }
   }
@@ -410,12 +422,17 @@ class _DolsyxAppState extends State<DolsyxApp> with WidgetsBindingObserver {
 
   Future<void> _tryAutoLogin() async {
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
+    final themeProvider = Provider.of<ThemeProvider>(context, listen: false);
+    themeProvider.updatePlatformBrightness(WidgetsBinding.instance.platformDispatcher.platformBrightness);
     await authProvider.tryAutoLogin();
     if (mounted) {
       setState(() {
         _isInit = false;
       });
       _bindSocketListeners();
+      if (authProvider.isAuthenticated) {
+        unawaited(themeProvider.syncFromServer());
+      }
     }
   }
 

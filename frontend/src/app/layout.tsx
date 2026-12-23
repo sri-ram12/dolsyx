@@ -47,9 +47,17 @@ export default function RootLayout({
   return (
     <html
       lang="en"
+      suppressHydrationWarning
       className={`${geistSans.variable} ${geistMono.variable} antialiased`}
       style={{ height: "100dvh" }}
     >
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `try{var p=JSON.parse(localStorage.getItem('dolsyx_appearance_prefs')||'null');if(p){var d=p.themeMode==='dark'||(p.themeMode==='system'&&window.matchMedia('(prefers-color-scheme:dark)').matches);document.documentElement.style.colorScheme=d?'dark':'light';if(d){document.documentElement.style.setProperty('--theme-bg-app','#12171D');document.documentElement.style.setProperty('--theme-text-primary','#F1F5F9');}if(p.fontSize){document.documentElement.classList.add('font-scale-'+(p.fontSize==='medium'?'default':p.fontSize));}}}catch(e){}`,
+          }}
+        />
+      </head>
       <body
         className="flex flex-col bg-[var(--theme-bg-app)] text-[var(--theme-text-primary)] transition-colors duration-300 selection:bg-[var(--theme-accent)] selection:text-[var(--theme-accent-text)] safe-top safe-bottom safe-left safe-right"
         style={{ height: "100dvh", overscrollBehavior: "none" }}

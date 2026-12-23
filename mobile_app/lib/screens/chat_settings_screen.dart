@@ -4,6 +4,7 @@ import '../services/backup_service.dart';
 
 import 'package:provider/provider.dart';
 import '../providers/theme_provider.dart';
+import 'appearance_settings_screen.dart';
 import 'theme_settings_screen.dart';
 import 'wallpaper_settings_screen.dart';
 import 'chat_backup_screen.dart';
@@ -34,6 +35,18 @@ class _ChatSettingsScreenState extends State<ChatSettingsScreen> {
           Padding(
             padding: EdgeInsets.all(16.0),
             child: Text('Display', style: TextStyle(color: AppTheme.textSecondary, fontWeight: FontWeight.bold)),
+          ),
+          ListTile(
+            leading: Icon(Icons.palette_rounded, color: AppTheme.primaryColor),
+            title: Text('Appearance & App Icon', style: TextStyle(color: AppTheme.textPrimary, fontWeight: FontWeight.w700)),
+            subtitle: Text('Light/Dark/Schedule, Theme Gallery, Density & App Icon', style: TextStyle(color: AppTheme.textSecondary)),
+            trailing: Icon(Icons.chevron_right, color: AppTheme.textSecondary),
+            onTap: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const AppearanceSettingsScreen()),
+              );
+            },
           ),
           ListTile(
             leading: Icon(Icons.brightness_medium, color: AppTheme.textSecondary),

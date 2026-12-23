@@ -597,7 +597,7 @@ export default function ChatWindow({
 }: ChatWindowProps) {
   const { user, token } = useAuth();
   const { encryptAndSend, decryptIncoming } = useE2EE();
-  const { theme, getWallpaperForChat } = useTheme();
+  const { theme, getWallpaperForChat, displayDensity, currentTheme } = useTheme();
   const { toast } = useToast();
 
   // Blocked and Block list states
@@ -2533,7 +2533,7 @@ export default function ChatWindow({
   };
 
   return (
-    <div className="flex h-full flex-col bg-[#0b141a] relative w-full overflow-hidden">
+    <div className="flex h-full flex-col bg-[var(--theme-bg-chat)] relative w-full overflow-hidden">
       {/* Wallpaper rendering logic */}
       {(() => {
         const chatWp = chat ? getWallpaperForChat(chat.id) : null;
@@ -2551,19 +2551,29 @@ export default function ChatWindow({
             );
           }
           if (chatWp.type === "pattern") {
+            const cols = chatWp.value.split(",");
+            const grad = cols.length >= 2
+              ? `linear-gradient(135deg, ${cols[0]}, ${cols[1]})`
+              : chatWp.value;
             return (
               <div
                 className="absolute inset-0 pointer-events-none z-0 transition-all duration-300"
-                style={{ ...bgStyle, backgroundImage: chatWp.value }}
+                style={{ ...bgStyle, backgroundImage: grad }}
               />
             );
           }
           if (chatWp.type === "custom") {
             return (
-              <div
-                className="absolute inset-0 pointer-events-none z-0 bg-cover bg-center transition-all duration-300"
-                style={{ ...bgStyle, backgroundImage: `url(${chatWp.value})` }}
-              />
+              <>
+                <div
+                  className="absolute inset-0 pointer-events-none z-0 bg-cover bg-center transition-all duration-300"
+                  style={{ ...bgStyle, backgroundImage: `url(${chatWp.value})` }}
+                />
+                <div
+                  className="absolute inset-0 pointer-events-none z-0"
+                  style={{ backgroundColor: currentTheme.isDark ? "rgba(0,0,0,0.28)" : "rgba(255,255,255,0.18)" }}
+                />
+              </>
             );
           }
         }
@@ -2866,10 +2876,12 @@ export default function ChatWindow({
               return d.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
             };
 
-            // Dynamic margin spacing: 4px between same sender, 12px between different senders
+            // Dynamic margin spacing governed by displayDensity + sender grouping
             const nextMsg = messages[index + 1];
             const isDifferentSender = nextMsg ? nextMsg.senderId !== msg.senderId : true;
-            const spacingClass = isDifferentSender ? "mb-3.5" : "mb-1";
+            const spacingClass = displayDensity === "compact"
+              ? (isDifferentSender ? "mb-1.5" : "mb-0.5")
+              : (isDifferentSender ? "mb-3.5" : "mb-1");
 
             return (
               <React.Fragment key={msg.id}>

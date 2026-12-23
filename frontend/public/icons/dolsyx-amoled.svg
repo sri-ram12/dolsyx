@@ -1,8 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-  <defs></defs>
-  <rect width="512" height="512" rx="116" fill="#000000"/>
-  <path d="M156 122 H348 C380 122 404 146 404 178 V304 C404 336 380 360 348 360 H206 L128 402 L146 346 C118 334 102 314 102 290 V178 C102 146 126 122 156 122 Z" fill="#F4F4F5"/>
-        <rect x="164" y="212" width="154" height="26" rx="13" fill="#27272A"/>
-        <rect x="164" y="256" width="102" height="26" rx="13" fill="#71717A"/>
-        <circle cx="386" cy="134" r="46" fill="#F43F5E" stroke="#000000" stroke-width="14"/>
+  <defs><linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#000000"/>
+      <stop offset="55%" stop-color="#000000"/>
+      <stop offset="100%" stop-color="#050507"/>
+    </linearGradient></defs>
+  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+  <path d="M146 118 H292 C318 118 338 138 338 164 V234 C338 260 318 280 292 280 H164 L108 318 L124 274 C108 264 100 248 100 230 V164 C100 138 120 118 146 118 Z" fill="#10B981" />
+    <path d="M220 228 H366 C392 228 412 248 412 274 V338 C412 364 392 384 366 384 H348 L398 414 L318 384 H220 C194 384 174 364 174 338 V274 C174 248 194 228 220 228 Z" fill="#A7F3D0" fill-opacity="0.92" />
 </svg>

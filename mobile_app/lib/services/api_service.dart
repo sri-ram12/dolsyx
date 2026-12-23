@@ -55,6 +55,8 @@ class ApiService {
   static http.Client _initSecureClient() {
     try {
       final httpClient = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 10)
+        ..idleTimeout = const Duration(seconds: 15)
         ..badCertificateCallback = (X509Certificate cert, String host, int port) {
           // Reject untrusted or rogue certificates (MITM proxy rejection)
           // Allow loopback/local dev hosts when explicitly testing
@@ -69,8 +71,16 @@ class ApiService {
     }
   }
 
-  static final http.Client _client = _initSecureClient();
+  static http.Client _client = _initSecureClient();
   static http.Client get client => _client;
+
+  /// Recycle underlying IOClient sockets cleanly after network switches or DNS glitches
+  static void resetClient() {
+    try {
+      _client.close();
+    } catch (_) {}
+    _client = _initSecureClient();
+  }
 
   /// Non-blocking keepalive to warm up cloud server container on app start
   static void wakeUpBackend() {

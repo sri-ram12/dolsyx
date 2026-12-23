@@ -74,7 +74,7 @@ class ChatRoomScreen extends StatefulWidget {
   State<ChatRoomScreen> createState() => _ChatRoomScreenState();
 }
 
-class _ChatRoomScreenState extends State<ChatRoomScreen> {
+class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObserver {
   final ChatService _chatService = ChatService();
   final TextEditingController _messageController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
@@ -1121,11 +1121,15 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
   Timer? _serverlessPollTimer;
   StreamSubscription? _restMessageSubscription;
   bool _isFetchingMessages = false;
+  bool _isAppInForeground = true;
+  int _consecutivePollErrors = 0;
+  DateTime? _nextPollAllowedAt;
   String? _lastRawMessagesBody;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (widget.initialText != null && widget.initialText!.isNotEmpty) {
       _messageController.text = widget.initialText!;
     }
@@ -1141,9 +1145,12 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
 
     // Serverless live-sync polling: refresh messages, typing & delivery/read ticks every 2.5s when Socket.IO is disconnected
     _serverlessPollTimer = Timer.periodic(const Duration(milliseconds: 2500), (_) {
-      if (!mounted) return;
+      if (!mounted || !_isAppInForeground) return;
       final isCurrentRoute = ModalRoute.of(context)?.isCurrent ?? true;
       if (!isCurrentRoute) return;
+      if (_nextPollAllowedAt != null && DateTime.now().isBefore(_nextPollAllowedAt!)) {
+        return;
+      }
       if (!authProvider.socketService.isConnected) {
         _fetchMessages(silent: true);
       }
@@ -1282,7 +1289,19 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    _isAppInForeground = state == AppLifecycleState.resumed;
+    if (state == AppLifecycleState.resumed && mounted) {
+      _consecutivePollErrors = 0;
+      _nextPollAllowedAt = null;
+      _fetchMessages(silent: true);
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _serverlessPollTimer?.cancel();
     _restMessageSubscription?.cancel();
     _remoteUserTypingNotifier.dispose();
@@ -2159,9 +2178,11 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
           'Content-Type': 'application/json',
           'Authorization': 'Bearer $token',
         },
-      ).timeout(const Duration(seconds: 25));
+      ).timeout(Duration(seconds: silent ? 12 : 25));
 
       if (response.statusCode == 200) {
+        _consecutivePollErrors = 0;
+        _nextPollAllowedAt = null;
         // 0. Always sync live typing & online presence headers immediately (even if messages are unchanged!)
         try {
           final typingHeader = response.headers['x-typing-users'];
@@ -2296,7 +2317,15 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
         setState(() => _isLoading = false);
       }
     } catch (e) {
-      print('Error fetching messages (offline?): $e');
+      _consecutivePollErrors++;
+      final backoffSecs = (3 * (1 << (_consecutivePollErrors - 1).clamp(0, 3))).clamp(3, 30);
+      _nextPollAllowedAt = DateTime.now().add(Duration(seconds: backoffSecs));
+      if (e is SocketException || e is TimeoutException || e.toString().contains('SocketException')) {
+        ApiService.resetClient();
+      }
+      if (_consecutivePollErrors <= 1 || _consecutivePollErrors % 5 == 0) {
+        debugPrint('Error fetching messages (offline? retry in ${backoffSecs}s): $e');
+      }
       if (mounted) setState(() => _isLoading = false);
     } finally {
       _isFetchingMessages = false;

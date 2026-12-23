@@ -58,6 +58,7 @@ class SocketService {
   int _lastCallSignalSeq = 0;
   bool _isCallFastPolling = false;
   bool _isPollingCallSignals = false;
+  bool _loggedServerlessNotice = false;
 
   void setCallFastPolling(bool active) {
     _isCallFastPolling = active;
@@ -189,7 +190,10 @@ class SocketService {
     // Vercel Serverless Functions do not support WebSocket upgrades (101 Switching Protocols).
     // Skip infinite WebSocket retry spam on vercel.app and let REST fallback + Call Poller handle everything cleanly.
     if (_socketUrl.contains('.vercel.app')) {
-      print('ℹ️ Serverless host detected ($_socketUrl): using REST API mode (WebSockets require a persistent backend host).');
+      if (!_loggedServerlessNotice) {
+        _loggedServerlessNotice = true;
+        print('ℹ️ Serverless host detected ($_socketUrl): using REST API mode (WebSockets require a persistent backend host).');
+      }
       _startServerlessCallPoller();
       return;
     }

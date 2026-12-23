@@ -38,14 +38,14 @@ export interface AppIconOption {
 }
 
 export const DOLSYX_APP_ICONS: AppIconOption[] = [
-  { id: "original", name: "DOLSYX Original", tagline: "Crimson twin-wing chat", svgUrl: "/icons/dolsyx-original.svg", pngUrl: "/icons/dolsyx-original-192.png", themeColor: "#BE123C" },
-  { id: "neon", name: "DOLSYX Neon", tagline: "Cyber cyan-magenta chat", svgUrl: "/icons/dolsyx-neon.svg", pngUrl: "/icons/dolsyx-neon-192.png", themeColor: "#00F0FF" },
-  { id: "midnight", name: "DOLSYX Midnight", tagline: "Cobalt dual-chat overlap", svgUrl: "/icons/dolsyx-midnight.svg", pngUrl: "/icons/dolsyx-midnight-192.png", themeColor: "#1D4ED8" },
-  { id: "minimal", name: "DOLSYX Minimal", tagline: "Swiss Bauhaus chat", svgUrl: "/icons/dolsyx-minimal.svg", pngUrl: "/icons/dolsyx-minimal-192.png", themeColor: "#FAF7F2" },
-  { id: "gradient", name: "DOLSYX Gradient", tagline: "Sunset voicewave chat", svgUrl: "/icons/dolsyx-gradient.svg", pngUrl: "/icons/dolsyx-gradient-192.png", themeColor: "#DB2777" },
-  { id: "premium", name: "DOLSYX Premium", tagline: "Titanium silver & 24k gold", svgUrl: "/icons/dolsyx-premium.svg", pngUrl: "/icons/dolsyx-premium-192.png", themeColor: "#18181B" },
-  { id: "glass", name: "DOLSYX Glass", tagline: "Frosted check-receipt bubble", svgUrl: "/icons/dolsyx-glass.svg", pngUrl: "/icons/dolsyx-glass-192.png", themeColor: "#0284C7" },
-  { id: "amoled", name: "DOLSYX AMOLED", tagline: "Pitch black & coral ping", svgUrl: "/icons/dolsyx-amoled.svg", pngUrl: "/icons/dolsyx-amoled-192.png", themeColor: "#000000" },
+  { id: "original", name: "DOLSYX Original", tagline: "Crimson & rose edition", svgUrl: "/icons/dolsyx-original.svg", pngUrl: "/icons/dolsyx-original-192.png", themeColor: "#BE123C" },
+  { id: "neon", name: "DOLSYX Neon", tagline: "Cyber cyan & violet", svgUrl: "/icons/dolsyx-neon.svg", pngUrl: "/icons/dolsyx-neon-192.png", themeColor: "#00F0FF" },
+  { id: "midnight", name: "DOLSYX Midnight", tagline: "Deep slate & arctic sky", svgUrl: "/icons/dolsyx-midnight.svg", pngUrl: "/icons/dolsyx-midnight-192.png", themeColor: "#0F172A" },
+  { id: "minimal", name: "DOLSYX Minimal", tagline: "Pearl cream & onyx", svgUrl: "/icons/dolsyx-minimal.svg", pngUrl: "/icons/dolsyx-minimal-192.png", themeColor: "#F8FAFC" },
+  { id: "gradient", name: "DOLSYX Gradient", tagline: "Royal violet & rose", svgUrl: "/icons/dolsyx-gradient.svg", pngUrl: "/icons/dolsyx-gradient-192.png", themeColor: "#7C3AED" },
+  { id: "premium", name: "DOLSYX Premium", tagline: "Obsidian & champagne gold", svgUrl: "/icons/dolsyx-premium.svg", pngUrl: "/icons/dolsyx-premium-192.png", themeColor: "#18181B" },
+  { id: "glass", name: "DOLSYX Glass", tagline: "Frosted azure sheen", svgUrl: "/icons/dolsyx-glass.svg", pngUrl: "/icons/dolsyx-glass-192.png", themeColor: "#0284C7" },
+  { id: "amoled", name: "DOLSYX AMOLED", tagline: "Pure pitch & emerald", svgUrl: "/icons/dolsyx-amoled.svg", pngUrl: "/icons/dolsyx-amoled-192.png", themeColor: "#000000" },
 ];
 
 // Core 10 Featured DOLSYX Themes + 26 Existing Built-In Android Themes (100% Backward Compatible)

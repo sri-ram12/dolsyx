@@ -23,14 +23,14 @@ class DolsyxAppIconOption {
 
 class ThemeManager {
   static const List<DolsyxAppIconOption> appIcons = [
-    DolsyxAppIconOption(id: 'original', name: 'DOLSYX Original', tagline: 'Crimson twin-wing chat', bgStart: Color(0xFF4C0519), bgEnd: Color(0xFFFB7185), bubbleColor: Color(0xFFFFFFFF), markColor: Color(0xFFBE123C)),
-    DolsyxAppIconOption(id: 'neon', name: 'DOLSYX Neon', tagline: 'Cyber cyan-magenta chat', bgStart: Color(0xFF070710), bgEnd: Color(0xFF1E1B4B), bubbleColor: Color(0xFF00F0FF), markColor: Color(0xFFD946EF)),
-    DolsyxAppIconOption(id: 'midnight', name: 'DOLSYX Midnight', tagline: 'Cobalt dual-chat overlap', bgStart: Color(0xFF0F172A), bgEnd: Color(0xFF7C3AED), bubbleColor: Color(0xFFFFFFFF), markColor: Color(0xFF38BDF8)),
-    DolsyxAppIconOption(id: 'minimal', name: 'DOLSYX Minimal', tagline: 'Swiss Bauhaus chat', bgStart: Color(0xFFFAF7F2), bgEnd: Color(0xFFEDE9FE), bubbleColor: Color(0xFF1D4ED8), markColor: Color(0xFFF59E0B)),
-    DolsyxAppIconOption(id: 'gradient', name: 'DOLSYX Gradient', tagline: 'Sunset voicewave chat', bgStart: Color(0xFF500724), bgEnd: Color(0xFFFB923C), bubbleColor: Color(0xFFFFFFFF), markColor: Color(0xFFDB2777)),
-    DolsyxAppIconOption(id: 'premium', name: 'DOLSYX Premium', tagline: 'Titanium & 24k gold', bgStart: Color(0xFF27272A), bgEnd: Color(0xFF09090B), bubbleColor: Color(0xFFF4F4F5), markColor: Color(0xFFF59E0B)),
-    DolsyxAppIconOption(id: 'glass', name: 'DOLSYX Glass', tagline: 'Frosted receipt bubble', bgStart: Color(0xFF082F49), bgEnd: Color(0xFF4F46E5), bubbleColor: Color(0xFFFFFFFF), markColor: Color(0xFF38BDF8)),
-    DolsyxAppIconOption(id: 'amoled', name: 'DOLSYX AMOLED', tagline: 'Pitch black & coral ping', bgStart: Color(0xFF000000), bgEnd: Color(0xFF09090B), bubbleColor: Color(0xFFF4F4F5), markColor: Color(0xFFF43F5E)),
+    DolsyxAppIconOption(id: 'original', name: 'DOLSYX Original', tagline: 'Crimson & rose edition', bgStart: Color(0xFF4C0519), bgEnd: Color(0xFFFB7185), bubbleColor: Color(0xFFFFFFFF), markColor: Color(0xFFBE123C)),
+    DolsyxAppIconOption(id: 'neon', name: 'DOLSYX Neon', tagline: 'Cyber cyan & violet', bgStart: Color(0xFF070712), bgEnd: Color(0xFF1E1B4B), bubbleColor: Color(0xFF00F0FF), markColor: Color(0xFFD946EF)),
+    DolsyxAppIconOption(id: 'midnight', name: 'DOLSYX Midnight', tagline: 'Deep slate & arctic sky', bgStart: Color(0xFF0B1120), bgEnd: Color(0xFF1E293B), bubbleColor: Color(0xFFF8FAFC), markColor: Color(0xFF38BDF8)),
+    DolsyxAppIconOption(id: 'minimal', name: 'DOLSYX Minimal', tagline: 'Pearl cream & onyx', bgStart: Color(0xFFFFFFFF), bgEnd: Color(0xFFE2E8F0), bubbleColor: Color(0xFF0F172A), markColor: Color(0xFF475569)),
+    DolsyxAppIconOption(id: 'gradient', name: 'DOLSYX Gradient', tagline: 'Royal violet & rose', bgStart: Color(0xFF3B0764), bgEnd: Color(0xFFEC4899), bubbleColor: Color(0xFFFFFFFF), markColor: Color(0xFFFBCFE8)),
+    DolsyxAppIconOption(id: 'premium', name: 'DOLSYX Premium', tagline: 'Obsidian & gold', bgStart: Color(0xFF09090B), bgEnd: Color(0xFF27272A), bubbleColor: Color(0xFFFDE68A), markColor: Color(0xFFD97706)),
+    DolsyxAppIconOption(id: 'glass', name: 'DOLSYX Glass', tagline: 'Frosted azure sheen', bgStart: Color(0xFF075985), bgEnd: Color(0xFF4F46E5), bubbleColor: Color(0xFFFFFFFF), markColor: Color(0xFFBAE6FD)),
+    DolsyxAppIconOption(id: 'amoled', name: 'DOLSYX AMOLED', tagline: 'Pure pitch & emerald', bgStart: Color(0xFF000000), bgEnd: Color(0xFF050507), bubbleColor: Color(0xFF10B981), markColor: Color(0xFFA7F3D0)),
   ];
 
   static const List<ChatThemeModel> builtInThemes = [

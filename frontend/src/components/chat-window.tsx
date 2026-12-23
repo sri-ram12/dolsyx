@@ -6,6 +6,7 @@ import AnimatedEmoji from "./animated-emoji";
 import { useAuth, API_URL } from "@/context/auth-context";
 import { useE2EE } from "@/context/e2ee-context";
 import { encryptConversationPayload, decryptIncomingContent, encryptFileBytes, decryptFileBytes } from "@/utils/e2ee/cryptoService";
+import { getLocalMessages, saveLocalMessages, deleteLocalMessage, clearLocalConversation } from "@/utils/localDb";
 import { useTheme } from "@/context/theme-context";
 import { useToast } from "@/context/toast-context";
 import { Chat } from "./chat-sidebar";
@@ -798,6 +799,9 @@ export default function ChatWindow({
           ...(optimisticExtras?.isE2EEMedia !== undefined ? { isE2EEMedia: optimisticExtras.isE2EEMedia } : {}),
         };
         if (chat && payload.conversationId === chat.id) {
+          if (user?.id) {
+            saveLocalMessages(user.id, chat.id, [confirmedMsg]);
+          }
           setMessages((prev) => {
             if (prev.some((m) => m.id === confirmedMsg.id)) {
               return prev.filter((m) => !(payload.tempId && m.id === payload.tempId));
@@ -1001,6 +1005,16 @@ export default function ChatWindow({
     if (!chat || !token) return;
     confirmedTempIdsRef.current.clear();
     let lastRawBody = "";
+    let isCancelled = false;
+
+    // WhatsApp-style 0ms local IndexedDB hydration before network sync
+    if (user?.id) {
+      getLocalMessages(user.id, chat.id).then((localMsgs) => {
+        if (!isCancelled && localMsgs.length > 0) {
+          setMessages((prev) => (prev.length === 0 ? localMsgs : prev));
+        }
+      });
+    }
 
     const fetchMessages = async () => {
       try {
@@ -1059,6 +1073,19 @@ export default function ChatWindow({
           }));
 
           setMessages((prev) => {
+            const serverIds = new Set(finalMessages.map((fm: any) => fm.id));
+            const oldestServerMs = finalMessages.length > 0
+              ? new Date(finalMessages[0].createdAt).getTime()
+              : Number.POSITIVE_INFINITY;
+
+            // Preserve locally archived history older than the server's active relay window
+            const olderLocalHistory = prev.filter((m: any) => {
+              if (m.id.startsWith("temp-") || m.id.startsWith("temp_")) return false;
+              if (serverIds.has(m.id)) return false;
+              const ms = new Date(m.createdAt).getTime();
+              return ms < oldestServerMs;
+            });
+
             // Preserve only truly in-flight optimistic temp messages not yet returned from DB
             const pendingTemps = prev.filter((m: any) => {
               if (!m.id.startsWith("temp-") && !m.id.startsWith("temp_")) return false;
@@ -1070,11 +1097,39 @@ export default function ChatWindow({
               );
               return !alreadyInServer;
             });
-            const merged = pendingTemps.length > 0 ? [...finalMessages, ...pendingTemps] : finalMessages;
+
+            const combined = [...olderLocalHistory, ...finalMessages, ...pendingTemps];
+            const seenIds = new Set<string>();
+            const merged = combined.filter((m: any) => {
+              if (!m?.id || seenIds.has(m.id)) return false;
+              seenIds.add(m.id);
+              return true;
+            });
+
+            if (user?.id) {
+              saveLocalMessages(user.id, chat.id, merged);
+            }
+
             const prevSig = prev.map((m: any) => `${m.id}:${m.content}:${(m.receipts || []).map((r: any) => r.status).join(",")}:${(m.reactions || []).length}:${m.isDeleted}`).join("|");
             const nextSig = merged.map((m: any) => `${m.id}:${m.content}:${(m.receipts || []).map((r: any) => r.status).join(",")}:${(m.reactions || []).length}:${m.isDeleted}`).join("|");
             return prevSig === nextSig ? prev : merged;
           });
+          // Confirm delivery to server relay once safely persisted in IndexedDB
+          if (finalMessages.length > 0 && user?.id && (!socket || !socket.connected)) {
+            const unackedIds = finalMessages
+              .filter((m: any) =>
+                m.senderId !== user.id &&
+                !(Array.isArray(m.receipts) && m.receipts.some((r: any) => r.userId === user.id && (r.status === "DELIVERED" || r.status === "READ")))
+              )
+              .map((m: any) => m.id);
+            if (unackedIds.length > 0) {
+              fetch(`${API_URL}/api/chats/${chat.id}/delivered`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+                body: JSON.stringify({ messageIds: unackedIds }),
+              }).catch(() => {});
+            }
+          }
           if (socket && socket.connected) {
             socket.emit("mark_read", { conversationId: chat.id });
           }
@@ -1124,6 +1179,7 @@ export default function ChatWindow({
     }, 2500);
 
     return () => {
+      isCancelled = true;
       clearInterval(pollInterval);
       // Leave conversation socket channel on unmount
       if (socket && socket.connected && chat) {
@@ -1209,6 +1265,9 @@ export default function ChatWindow({
       if (res.ok) {
         setShowHeaderMenu(false);
         setMessages([]);
+        if (user?.id) {
+          clearLocalConversation(user.id, chat.id);
+        }
         toast("Chat messages cleared", "success");
       } else {
         toast("Failed to clear chat messages", "error");
@@ -1308,8 +1367,14 @@ export default function ChatWindow({
                 nonce: msg.nonce || existingTemp.nonce,
                 isE2EEMedia: msg.isE2EEMedia ?? existingTemp.isE2EEMedia,
               };
+              if (user?.id) {
+                saveLocalMessages(user.id, chat.id, [newMessages[tempIndex]]);
+              }
               return newMessages;
             }
+          }
+          if (user?.id) {
+            saveLocalMessages(user.id, chat.id, [msg]);
           }
           return [...prev, msg];
         });
@@ -1754,6 +1819,9 @@ export default function ChatWindow({
     localStorage.setItem("dolsyx_deleted_msgs", JSON.stringify(deletedList));
     setLocalDeletedMsgIds((prev) => Array.from(new Set([...prev, msgId])));
     setMessages((prev) => prev.filter((m) => m.id !== msgId));
+    if (user?.id) {
+      deleteLocalMessage(user.id, msgId);
+    }
     setDeleteConfirmMessage(null);
 
     if (token && !msgId.startsWith("temp-")) {
@@ -1770,13 +1838,19 @@ export default function ChatWindow({
     const msgId = deleteConfirmMessage.id;
 
     // Instant optimistic UI update
+    const updatedDeleted = {
+      ...deleteConfirmMessage,
+      isDeleted: true,
+      content: "This message was deleted",
+      mediaUrl: null,
+      mediaType: null,
+    };
     setMessages((prev) =>
-      prev.map((m) =>
-        m.id === msgId
-          ? { ...m, isDeleted: true, content: "This message was deleted", mediaUrl: null, mediaType: null }
-          : m
-      )
+      prev.map((m) => (m.id === msgId ? updatedDeleted : m))
     );
+    if (user?.id && chat?.id) {
+      saveLocalMessages(user.id, chat.id, [updatedDeleted]);
+    }
     setDeleteConfirmMessage(null);
 
     if (token && !msgId.startsWith("temp-")) {

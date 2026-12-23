@@ -19,6 +19,7 @@ import AiWorkspace from "@/components/ai-workspace";
 import ContactsWorkspace from "@/components/contacts-workspace";
 import { usePushNotifications } from "@/hooks/use-push-notifications";
 import { useE2EEInit } from "@/hooks/use-e2ee-init";
+import { getLocalChats, saveLocalChats } from "@/utils/localDb";
 
 export default function ChatPage() {
   const { user, token, isAuthenticated, isLoading: authLoading, updateUser } = useAuth();
@@ -452,11 +453,18 @@ export default function ChatPage() {
     if (!hydratedOfflineChatsRef.current) {
       hydratedOfflineChatsRef.current = true;
       try {
+        if (user?.id) {
+          const idbChats = await getLocalChats(user.id);
+          if (idbChats.length > 0) {
+            setChats(idbChats);
+            setIsChatsLoading(false);
+          }
+        }
         const cached = localStorage.getItem("dolsyx_offline_chats");
         if (cached) {
           const data = JSON.parse(cached);
           if (Array.isArray(data) && data.length > 0) {
-            setChats(data);
+            setChats((prev) => (prev.length > 0 ? prev : data));
             setIsChatsLoading(false);
             const initialUnreads: Record<string, number> = {};
             data.forEach((c: any) => {
@@ -488,10 +496,31 @@ export default function ChatPage() {
         }
         lastRawChatsBodyRef.current = rawText;
         const data = JSON.parse(rawText);
-        setChats(data);
 
-        // Cache for offline
-        localStorage.setItem("dolsyx_offline_chats", rawText);
+        // Preserve locally persisted lastMessage preview if server relay purged old synced messages
+        const cachedMap = new Map<string, any>();
+        if (user?.id) {
+          try {
+            const existingLocal = await getLocalChats(user.id);
+            for (const lc of existingLocal) {
+              if (lc?.id) cachedMap.set(lc.id, lc);
+            }
+          } catch (_) {}
+        }
+        const mergedChats = data.map((c: any) => {
+          if (!c.lastMessage && cachedMap.has(c.id) && cachedMap.get(c.id).lastMessage) {
+            return { ...c, lastMessage: cachedMap.get(c.id).lastMessage };
+          }
+          return c;
+        });
+
+        setChats(mergedChats);
+
+        // Cache locally in both IndexedDB & localStorage
+        localStorage.setItem("dolsyx_offline_chats", JSON.stringify(mergedChats));
+        if (user?.id) {
+          saveLocalChats(user.id, mergedChats);
+        }
 
         // Populate initial unread counts & serverless online users from persistent database state
         const initialUnreads: Record<string, number> = {};

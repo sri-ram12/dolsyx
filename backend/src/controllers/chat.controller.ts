@@ -5,6 +5,7 @@ import type { AuthRequest } from "../middleware/auth.middleware.js";
 import { evaluatePrivacyInMemory, canViewProfilePhoto, canViewAbout, canViewLastSeen, canViewOnline } from "../utils/privacy.engine.js";
 import { encryptionService } from "../services/encryption.service.js";
 import { sendPushNotification } from "../config/firebase.config.js";
+import { maybeRunServerlessRelayCleanup, runServerRelayCleanup } from "../utils/cron.jobs.js";
 
 // ── Serverless-Compatible Live Typing & Online Presence Store ─────────────────
 // Works seamlessly across both persistent Socket.IO and multi-instance Vercel Serverless
@@ -92,6 +93,7 @@ export const getChats = async (req: AuthRequest, res: Response): Promise<void> =
   try {
     const userId = req.user!.id;
     touchUserPresence(userId);
+    maybeRunServerlessRelayCleanup();
 
     // Batch 1 (Parallel): Fetch conversations and user blocks simultaneously
     const [conversations, myBlocks] = await Promise.all([
@@ -1920,6 +1922,53 @@ export const pollCallSignals = async (req: AuthRequest, res: Response): Promise<
   } catch (error) {
     console.error("pollCallSignals error:", error);
     res.status(500).json({ message: "Failed to poll call signals" });
+  }
+};
+
+/**
+ * Triggers WhatsApp-style store-and-forward relay cleanup (synced messages & expired media).
+ */
+export const triggerRelayCleanup = async (_req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const stats = await runServerRelayCleanup();
+    res.json({ ok: true, ...stats });
+  } catch (error) {
+    console.error("triggerRelayCleanup error:", error);
+    res.status(500).json({ message: "Cleanup failed" });
+  }
+};
+
+/**
+ * REST delivery ACK so serverless clients confirm local persistence in SQLite / IndexedDB.
+ */
+export const markConversationDeliveredRest = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const userId = req.user!.id;
+    const conversationId = req.params["conversationId"] as string;
+    if (!conversationId) {
+      res.status(400).json({ message: "conversationId is required" });
+      return;
+    }
+
+    const messageIds: string[] = Array.isArray(req.body?.messageIds)
+      ? req.body.messageIds.map((id: any) => String(id)).filter(Boolean).slice(0, 200)
+      : [];
+
+    if (messageIds.length > 0) {
+      await prisma.messageReceipt.createMany({
+        data: messageIds.map((messageId) => ({
+          messageId,
+          userId,
+          status: "DELIVERED",
+        })),
+        skipDuplicates: true,
+      });
+    }
+
+    res.json({ ok: true, acknowledged: messageIds.length });
+  } catch (error) {
+    console.error("markConversationDeliveredRest error:", error);
+    res.status(500).json({ message: "Failed to record delivery ACK" });
   }
 };
 

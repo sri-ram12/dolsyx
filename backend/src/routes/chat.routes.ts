@@ -26,6 +26,8 @@ import {
   setTypingStatusRest,
   postCallSignal,
   pollCallSignals,
+  triggerRelayCleanup,
+  markConversationDeliveredRest,
 } from "../controllers/chat.controller.js";
 import {
   createBroadcastList,
@@ -68,6 +70,7 @@ const router = Router();
 router.use(authenticateToken as any);
 
 router.get("/", getChats as any);
+router.post("/maintenance/cleanup", triggerRelayCleanup as any);
 router.get("/calls", getCallHistory as any);
 router.post("/calls/signal", postCallSignal as any);
 router.get("/calls/poll", pollCallSignals as any);
@@ -94,6 +97,7 @@ router.get("/:conversationId/media", getMediaMessages as any);
 router.get("/:conversationId/messages", getMessages as any);
 router.post("/:conversationId/messages", sendMessageRest as any);
 router.post("/:conversationId/read", markConversationReadRest as any);
+router.post("/:conversationId/delivered", markConversationDeliveredRest as any);
 router.post("/:conversationId/typing", setTypingStatusRest as any);
 router.post("/direct", createOrGetDirectChat as any);
 router.delete("/:conversationId/messages", clearChatMessages as any);

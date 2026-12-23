@@ -2203,6 +2203,20 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
 
         if (mounted) {
           final sockSvc = _cachedAuthProvider?.socketService;
+          final serverIds = decryptedList.map((fm) => fm.id).toSet();
+          final DateTime? oldestServerTime = decryptedList.isNotEmpty
+              ? decryptedList.first.createdAt
+              : null;
+
+          // Preserve WhatsApp-style local SQLite messages older than the server's active relay window
+          final olderLocalArchive = oldestServerTime != null
+              ? _messages.where((m) {
+                  if (m.id.startsWith('temp')) return false;
+                  if (serverIds.contains(m.id)) return false;
+                  return m.createdAt.isBefore(oldestServerTime);
+                }).toList()
+              : _messages.where((m) => !m.id.startsWith('temp')).toList();
+
           // Keep ONLY still-inflight optimistic temp messages not yet returned from server
           final pendingTemps = _messages.where((m) {
             if (!m.id.startsWith('temp')) return false;
@@ -2220,9 +2234,11 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
             return !alreadyConfirmed;
           }).toList();
 
-          final combined = pendingTemps.isNotEmpty
-              ? [...decryptedList, ...pendingTemps]
-              : decryptedList;
+          final combined = [
+            ...olderLocalArchive,
+            ...decryptedList,
+            ...pendingTemps,
+          ];
           final seenIds = <String>{};
           final mergedList = <Message>[];
           for (final item in combined) {

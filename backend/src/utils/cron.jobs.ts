@@ -1,5 +1,6 @@
 import cron from 'node-cron';
 import { prisma } from '../config/db.js';
+import cloudinary from '../config/cloudinary.config.js';
 
 // ─── Helper: disappearingTimer → milliseconds ────────────────────────────────
 const timerToMs = (timer: string): number | null => {
@@ -19,7 +20,174 @@ export const timerToExpiresAt = (timer: string): Date | null => {
   return ms ? new Date(Date.now() + ms) : null;
 };
 
+const extractCloudinaryAsset = (
+  rawUrl: string | null | undefined
+): { publicId: string; resourceType: 'image' | 'video' | 'raw' } | null => {
+  if (!rawUrl || !rawUrl.includes('res.cloudinary.com/')) return null;
+  try {
+    const u = new URL(rawUrl);
+    const match = u.pathname.match(/\/(image|video|raw)\/upload\/(?:v\d+\/)?(.+)$/);
+    if (!match) return null;
+    const resourceType = match[1] as 'image' | 'video' | 'raw';
+    let publicId = decodeURIComponent(match[2]!);
+    if (resourceType !== 'raw') {
+      publicId = publicId.replace(/\.[^/.]+$/, '');
+    }
+    return publicId ? { publicId, resourceType } : null;
+  } catch {
+    return null;
+  }
+};
+
+let lastRelayCleanupAt = 0;
+let relayCleanupRunning = false;
+
+/**
+ * WhatsApp-Style Store-and-Forward Server Auto-Cleanup:
+ * 1. Deletes already-opened View-Once messages older than VIEW_ONCE_CLEANUP_HOURS (default 24h) + Cloudinary files.
+ * 2. Deletes fully-delivered/synced messages older than RELAY_RETENTION_DAYS (default 7d) + Cloudinary files,
+ *    keeping pinned & starred messages intact and letting devices preserve full history locally.
+ * 3. Deletes undelivered messages older than UNDELIVERED_TTL_DAYS (default 30d), matching WhatsApp's 30-day relay TTL.
+ */
+export async function runServerRelayCleanup(): Promise<{ deletedMessages: number; deletedMedia: number }> {
+  if (relayCleanupRunning) return { deletedMessages: 0, deletedMedia: 0 };
+  relayCleanupRunning = true;
+  lastRelayCleanupAt = Date.now();
+
+  let deletedMessages = 0;
+  let deletedMedia = 0;
+
+  try {
+    const retentionDays = Math.max(1, Number(process.env.RELAY_RETENTION_DAYS || 7));
+    const viewOnceHours = Math.max(1, Number(process.env.VIEW_ONCE_CLEANUP_HOURS || 24));
+    const undeliveredDays = Math.max(7, Number(process.env.UNDELIVERED_TTL_DAYS || 30));
+
+    const viewOnceCutoff = new Date(Date.now() - viewOnceHours * 60 * 60 * 1000);
+    const syncedCutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+    const undeliveredCutoff = new Date(Date.now() - undeliveredDays * 24 * 60 * 60 * 1000);
+
+    // 1. Opened View-Once messages (safe immediate relay purge after window)
+    const openedViewOnce = await prisma.message.findMany({
+      where: {
+        isViewOnce: true,
+        isViewed: true,
+        createdAt: { lt: viewOnceCutoff },
+        isPinned: false,
+      },
+      select: { id: true, mediaUrl: true },
+      take: 150,
+    });
+
+    // 2. Old messages whose non-sender participants have all synced (DELIVERED or READ)
+    const candidates = await prisma.message.findMany({
+      where: {
+        createdAt: { lt: syncedCutoff },
+        isPinned: false,
+        starredByUsers: { none: {} },
+      },
+      select: {
+        id: true,
+        senderId: true,
+        mediaUrl: true,
+        createdAt: true,
+        receipts: { select: { userId: true, status: true } },
+        conversation: {
+          select: {
+            participants: { select: { userId: true } },
+          },
+        },
+      },
+      take: 250,
+      orderBy: { createdAt: 'asc' },
+    });
+
+    const toDeleteIds = new Set<string>();
+    const mediaUrlsToDestroy: string[] = [];
+
+    for (const m of openedViewOnce) {
+      toDeleteIds.add(m.id);
+      if (m.mediaUrl) mediaUrlsToDestroy.push(m.mediaUrl);
+    }
+
+    for (const msg of candidates) {
+      if (toDeleteIds.has(msg.id)) continue;
+      if (msg.createdAt < undeliveredCutoff) {
+        toDeleteIds.add(msg.id);
+        if (msg.mediaUrl) mediaUrlsToDestroy.push(msg.mediaUrl);
+        continue;
+      }
+
+      const recipientIds = msg.conversation.participants
+        .map((p) => p.userId)
+        .filter((pid) => pid !== msg.senderId);
+
+      // Delete only if every recipient has received (DELIVERED or READ) the message
+      const deliveredSet = new Set(
+        msg.receipts
+          .filter((r) => r.status === 'DELIVERED' || r.status === 'READ')
+          .map((r) => r.userId)
+      );
+
+      const allDelivered = recipientIds.every((pid) => deliveredSet.has(pid));
+      if (allDelivered) {
+        toDeleteIds.add(msg.id);
+        if (msg.mediaUrl) mediaUrlsToDestroy.push(msg.mediaUrl);
+      }
+    }
+
+    if (mediaUrlsToDestroy.length > 0 && process.env.CLOUDINARY_CLOUD_NAME) {
+      for (const url of mediaUrlsToDestroy) {
+        const asset = extractCloudinaryAsset(url);
+        if (!asset) continue;
+        try {
+          await cloudinary.uploader.destroy(asset.publicId, { resource_type: asset.resourceType });
+          deletedMedia++;
+        } catch {
+          // Best-effort cleanup
+        }
+      }
+    }
+
+    if (toDeleteIds.size > 0) {
+      const result = await prisma.message.deleteMany({
+        where: { id: { in: Array.from(toDeleteIds) } },
+      });
+      deletedMessages = result.count;
+    }
+
+    // 3. Also prune expired CallSignal & TypingStatus rows cleanly
+    const nowBigInt = BigInt(Date.now());
+    await prisma.$executeRaw`DELETE FROM "TypingStatus" WHERE "expiresAt" < ${nowBigInt}`.catch(() => {});
+    await prisma.$executeRaw`DELETE FROM "CallSignal" WHERE "expiresAt" < ${nowBigInt}`.catch(() => {});
+  } catch (error) {
+    console.error('[CRON] runServerRelayCleanup error:', error);
+  } finally {
+    relayCleanupRunning = false;
+  }
+
+  return { deletedMessages, deletedMedia };
+}
+
+/**
+ * Serverless-safe throttled trigger (runs at most once every 6 hours non-blockingly).
+ */
+export function maybeRunServerlessRelayCleanup(): void {
+  const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
+  if (relayCleanupRunning || Date.now() - lastRelayCleanupAt < SIX_HOURS_MS) return;
+  lastRelayCleanupAt = Date.now();
+  setImmediate(() => {
+    runServerRelayCleanup().catch(() => {});
+  });
+}
+
 export const initCronJobs = (io?: any) => {
+  // Runs every 6 hours on persistent hosts to purge synced/delivered relay messages & media
+  cron.schedule('0 */6 * * *', async () => {
+    const res = await runServerRelayCleanup();
+    if (res.deletedMessages > 0 || res.deletedMedia > 0) {
+      console.log(`[CRON] Relay cleanup removed ${res.deletedMessages} synced messages, ${res.deletedMedia} media files.`);
+    }
+  });
   // ─── Phase 22: Disappearing Messages Cleanup via Message.expiresAt ───────────
   // Runs every 5 minutes. Deletes messages whose expiresAt has passed and
   // broadcasts `messages_expired` so clients purge their local SQLite copies.

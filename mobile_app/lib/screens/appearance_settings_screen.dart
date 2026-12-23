@@ -735,7 +735,14 @@ class _ThemePreviewCard extends StatelessWidget {
                     color: theme.bubbleReceiver,
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: Container(width: 44, height: 6, decoration: BoxDecoration(color: theme.textPrimary.withValues(alpha: 0.45), borderRadius: BorderRadius.circular(3))),
+                  child: Text(
+                    'Hi! 👋',
+                    style: TextStyle(
+                      color: theme.bubbleReceiver.computeLuminance() > 0.5 ? Colors.black87 : Colors.white,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
                 ),
               ),
               const SizedBox(height: 5),
@@ -747,7 +754,14 @@ class _ThemePreviewCard extends StatelessWidget {
                     color: theme.bubbleSender,
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: Container(width: 52, height: 6, decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.85), borderRadius: BorderRadius.circular(3))),
+                  child: Text(
+                    'Bubble style ✨',
+                    style: TextStyle(
+                      color: theme.bubbleSender.computeLuminance() > 0.5 ? Colors.black87 : Colors.white,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
               ),
             ],

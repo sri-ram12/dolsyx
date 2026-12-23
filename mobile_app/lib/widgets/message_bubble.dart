@@ -333,11 +333,13 @@ class MessageBubble extends StatelessWidget {
     final imageSize = MediaQuery.of(context).size.width * 0.75;
     
     final bool emojiOnly = message.mediaUrl == null && EmojiUtils.isOnlyEmojis(message.content) && EmojiUtils.emojiCount(message.content) <= 3;
-    final double userFontSize = Provider.of<ThemeProvider>(context).currentFontSize;
+    final themeProvider = Provider.of<ThemeProvider>(context);
+    final activeTheme = themeProvider.currentTheme;
+    final double userFontSize = themeProvider.currentFontSize;
     final double fontSize = emojiOnly ? _getEmojiFontSize(message.content) : userFontSize;
 
-    final Color senderTextColor = AppTheme.bubbleSender.computeLuminance() > 0.5 ? Colors.black87 : Colors.white;
-    final Color receiverTextColor = AppTheme.bubbleReceiver.computeLuminance() > 0.5 ? Colors.black87 : Colors.white;
+    final Color senderTextColor = activeTheme.bubbleSender.computeLuminance() > 0.5 ? Colors.black87 : Colors.white;
+    final Color receiverTextColor = activeTheme.bubbleReceiver.computeLuminance() > 0.5 ? Colors.black87 : Colors.white;
     final Color textColor = isMe ? senderTextColor : receiverTextColor;
     final Color secondaryTextColor = textColor.withOpacity(0.7);
 
@@ -413,12 +415,12 @@ class MessageBubble extends StatelessWidget {
       clipBehavior: Clip.none,
       children: [
         Container(
-              margin: const EdgeInsets.only(bottom: 8),
+              margin: EdgeInsets.only(bottom: themeProvider.displayDensity == 'compact' ? 4 : 8),
               padding: isOnlyImage || isSticker || emojiOnly
                   ? EdgeInsets.zero
-                  : const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  : EdgeInsets.symmetric(horizontal: 16, vertical: themeProvider.bubbleVerticalPadding),
               decoration: BoxDecoration(
-                color: isOnlyImage || emojiOnly || isSticker ? Colors.transparent : (isMe ? AppTheme.bubbleSender : AppTheme.bubbleReceiver),
+                color: isOnlyImage || emojiOnly || isSticker ? Colors.transparent : (isMe ? activeTheme.bubbleSender : activeTheme.bubbleReceiver),
                 borderRadius: BorderRadius.circular(16).copyWith(
                   bottomRight: isMe ? const Radius.circular(4) : const Radius.circular(16),
                   bottomLeft: !isMe ? const Radius.circular(4) : const Radius.circular(16),
@@ -618,11 +620,19 @@ class MessageBubble extends StatelessWidget {
                       
                       final totalVotes = options.fold<int>(0, (sum, opt) => sum + (((opt['votes'] as List<dynamic>?)?.length) ?? 0));
 
+                      final pollTheme = Provider.of<ThemeProvider>(ctx).currentTheme;
+                      final pollBg = isMe
+                          ? (pollTheme.bubbleSender.computeLuminance() > 0.55
+                              ? Color.lerp(pollTheme.primaryColor, Colors.black, 0.25)!
+                              : pollTheme.bubbleSender)
+                          : (pollTheme.bubbleReceiver.computeLuminance() > 0.55
+                              ? const Color(0xFF1E293B)
+                              : pollTheme.bubbleReceiver);
                       return Container(
                         width: 270,
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF005C4B), // WhatsApp dark green poll background
+                          color: pollBg,
                           borderRadius: BorderRadius.circular(16),
                         ),
                         child: Column(
@@ -1214,12 +1224,17 @@ class MessageBubble extends StatelessWidget {
           }
         }
       },
-      child: Container(
+      child: Builder(
+        builder: (docCtx) {
+          final docTheme = Provider.of<ThemeProvider>(docCtx).currentTheme;
+          final docBg = isMe ? docTheme.bubbleSender : docTheme.bubbleReceiver;
+          final docFg = docBg.computeLuminance() > 0.5 ? Colors.black87 : Colors.white;
+          return Container(
         width: 250,
         margin: const EdgeInsets.symmetric(vertical: 4),
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
-          color: isMe ? const Color(0xFF005C4B).withOpacity(0.8) : const Color(0xFF202C33),
+          color: docBg,
           borderRadius: BorderRadius.circular(12),
         ),
         child: Row(
@@ -1257,8 +1272,8 @@ class MessageBubble extends StatelessWidget {
                 children: [
                   Text(
                     fileName,
-                    style: const TextStyle(
-                      color: Colors.white,
+                    style: TextStyle(
+                      color: docFg,
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
                     ),
@@ -1275,7 +1290,7 @@ class MessageBubble extends StatelessWidget {
                                 ? '${MediaSizeHelper.formatBytes(MediaSizeHelper.getCachedSize(message.mediaUrl))} • '
                                 : '')) + '$ext Document',
                         style: TextStyle(
-                          color: Colors.white.withOpacity(0.7),
+                          color: docFg.withOpacity(0.72),
                           fontSize: 12,
                           fontWeight: FontWeight.w500,
                         ),
@@ -1301,6 +1316,8 @@ class MessageBubble extends StatelessWidget {
             ),
           ],
         ),
+      );
+        },
       ),
     );
   }

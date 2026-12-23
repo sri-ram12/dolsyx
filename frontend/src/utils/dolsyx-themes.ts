@@ -683,6 +683,21 @@ export function isScheduleDarkNow(scheduleStart = "22:00", scheduleEnd = "07:00"
   return currentMin >= startMin || currentMin < endMin;
 }
 
+function mixHex(hexA: string, hexB: string, weightB: number): string {
+  const parse = (h: string) => {
+    const clean = h.replace("#", "");
+    const full = clean.length === 3 ? clean.split("").map((c) => c + c).join("") : clean;
+    const n = parseInt(full, 16);
+    if (Number.isNaN(n)) return [14, 165, 122];
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  };
+  const [r1, g1, b1] = parse(hexA);
+  const [r2, g2, b2] = parse(hexB);
+  const w = Math.max(0, Math.min(1, weightB));
+  const mix = (a: number, b: number) => Math.round(a * (1 - w) + b * w).toString(16).padStart(2, "0");
+  return `#${mix(r1, r2)}${mix(g1, g2)}${mix(b1, b2)}`;
+}
+
 export function resolveEffectiveTheme(
   selectedThemeId: string,
   themeMode: ThemeModeType,
@@ -702,11 +717,14 @@ export function resolveEffectiveTheme(
     return chosen;
   }
 
-  // Pair light <-> dark counterpart cleanly while preserving brand readability
+  // Pair light <-> dark counterpart cleanly while preserving each theme's distinct chat bubble hue
   const baseDark = getThemeById("midnight_black");
   const baseLight = getThemeById("dolsyx_original");
 
   if (targetDark) {
+    const adaptedBubble = chosen.id === "midnight_black" || chosen.id === "amoled_black"
+      ? chosen.bubbleSender
+      : mixHex(chosen.primaryColor, "#0B1120", 0.32);
     return {
       ...baseDark,
       id: chosen.id,
@@ -714,10 +732,15 @@ export function resolveEffectiveTheme(
       primaryColor: chosen.primaryColor,
       secondaryColor: chosen.secondaryColor,
       accentColor: chosen.accentColor || chosen.primaryColor,
+      bubbleSender: adaptedBubble,
+      bubbleSenderText: "#FFFFFF",
       isDark: true,
     };
   }
 
+  const adaptedLightBubble = chosen.id === "dolsyx_original"
+    ? chosen.bubbleSender
+    : mixHex(chosen.primaryColor, "#FFFFFF", 0.78);
   return {
     ...baseLight,
     id: chosen.id,
@@ -725,6 +748,8 @@ export function resolveEffectiveTheme(
     primaryColor: chosen.primaryColor,
     secondaryColor: chosen.secondaryColor,
     accentColor: chosen.accentColor || chosen.primaryColor,
+    bubbleSender: adaptedLightBubble,
+    bubbleSenderText: "#0F172A",
     isDark: false,
   };
 }

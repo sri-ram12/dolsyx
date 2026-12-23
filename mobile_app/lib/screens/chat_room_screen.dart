@@ -4247,7 +4247,9 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
       );
     }
 
-    return Scaffold(      appBar: _selectedMessageIds.isNotEmpty
+    return Scaffold(
+      backgroundColor: themeProvider.currentTheme.backgroundColor,
+      appBar: _selectedMessageIds.isNotEmpty
           ? AppBar(
               leading: IconButton(
                 icon: const Icon(Icons.close),

@@ -392,8 +392,14 @@ function PollMessage({ msg, isMe, socket, user }: { msg: Message; isMe: boolean;
   };
 
   return (
-    <div className="w-[270px] rounded-2xl p-4 bg-[#005C4B] text-white shadow-lg text-left select-none">
-      <h4 className="font-bold text-[16px] text-white leading-tight mb-3">{question}</h4>
+    <div
+      className={`w-[270px] rounded-2xl p-4 shadow-lg text-left select-none border ${
+        isMe
+          ? "bg-[var(--theme-bubble-sent)] text-[var(--theme-bubble-sent-text)] border-transparent"
+          : "bg-[var(--theme-bubble-received)] text-[var(--theme-bubble-received-text)] border-[var(--theme-border-color)]"
+      }`}
+    >
+      <h4 className="font-bold text-[16px] leading-tight mb-3">{question}</h4>
       <div className="space-y-3">
         {options.map((opt) => {
           const votes: string[] = opt.votes || [];
@@ -415,18 +421,18 @@ function PollMessage({ msg, isMe, socket, user }: { msg: Message; isMe: boolean;
                   >
                     <div className={`w-2.5 h-2.5 rounded-full ${userVoted ? "bg-sky-400" : "bg-transparent"}`} />
                   </div>
-                  <span className="text-[14px] font-medium text-white truncate">{opt.text}</span>
+                  <span className="text-[14px] font-medium truncate">{opt.text}</span>
                 </div>
-                {votes.length > 0 && <span className="text-[12px] text-white/70 ml-2">{votes.length}</span>}
+                {votes.length > 0 && <span className="text-[12px] opacity-75 ml-2">{votes.length}</span>}
               </div>
-              <div className="w-full bg-white/20 h-1.5 rounded-full overflow-hidden">
-                <div className="bg-white h-full transition-all duration-300" style={{ width: `${pct}%` }} />
+              <div className="w-full bg-current/20 h-1.5 rounded-full overflow-hidden">
+                <div className="bg-current h-full transition-all duration-300" style={{ width: `${pct}%` }} />
               </div>
             </div>
           );
         })}
       </div>
-      <div className="mt-3 text-[11px] text-white/70 italic">{totalVotes} total votes</div>
+      <div className="mt-3 text-[11px] opacity-75 italic">{totalVotes} total votes</div>
     </div>
   );
 }

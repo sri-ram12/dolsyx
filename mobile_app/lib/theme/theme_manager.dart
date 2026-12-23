@@ -573,6 +573,10 @@ class ThemeManager {
     final baseLight = getThemeById('dolsyx_original');
 
     if (targetDark) {
+      // Preserve the selected theme's signature color hue for dark-mode sent bubbles
+      final adaptedDarkBubble = chosen.id == 'midnight_black' || chosen.id == 'amoled_black'
+          ? chosen.bubbleSender
+          : Color.lerp(chosen.primaryColor, const Color(0xFF0B1120), 0.32)!;
       return ChatThemeModel(
         id: chosen.id,
         name: chosen.name,
@@ -580,11 +584,11 @@ class ThemeManager {
         primaryColor: chosen.primaryColor,
         secondaryColor: chosen.secondaryColor,
         accentColor: chosen.accentColor ?? chosen.primaryColor,
-        backgroundColor: baseDark.backgroundColor,
-        surfaceColor: baseDark.surfaceColor,
-        cardBackground: baseDark.cardBackground,
-        navBackground: baseDark.navBackground,
-        bubbleSender: baseDark.bubbleSender,
+        backgroundColor: chosen.id == 'amoled_black' ? chosen.backgroundColor : baseDark.backgroundColor,
+        surfaceColor: chosen.id == 'amoled_black' ? chosen.surfaceColor : baseDark.surfaceColor,
+        cardBackground: chosen.id == 'amoled_black' ? chosen.cardBackground : baseDark.cardBackground,
+        navBackground: chosen.id == 'amoled_black' ? chosen.navBackground : baseDark.navBackground,
+        bubbleSender: adaptedDarkBubble,
         bubbleReceiver: baseDark.bubbleReceiver,
         textPrimary: baseDark.textPrimary,
         textSecondary: baseDark.textSecondary,
@@ -595,6 +599,10 @@ class ThemeManager {
       );
     }
 
+    // Preserve the selected theme's signature color hue for light-mode sent bubbles
+    final adaptedLightBubble = chosen.id == 'dolsyx_original'
+        ? chosen.bubbleSender
+        : Color.lerp(chosen.primaryColor, Colors.white, 0.78)!;
     return ChatThemeModel(
       id: chosen.id,
       name: chosen.name,
@@ -606,7 +614,7 @@ class ThemeManager {
       surfaceColor: baseLight.surfaceColor,
       cardBackground: baseLight.cardBackground,
       navBackground: baseLight.navBackground,
-      bubbleSender: baseLight.bubbleSender,
+      bubbleSender: adaptedLightBubble,
       bubbleReceiver: baseLight.bubbleReceiver,
       textPrimary: baseLight.textPrimary,
       textSecondary: baseLight.textSecondary,

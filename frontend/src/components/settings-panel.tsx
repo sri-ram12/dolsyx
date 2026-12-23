@@ -973,9 +973,9 @@ export default function SettingsPanel({
                       }`}
                     >
                       <img
-                        src={icon.svgUrl}
+                        src={icon.pngUrl}
                         alt={icon.name}
-                        className="w-12 h-12 rounded-xl shadow-md mb-2"
+                        className="w-12 h-12 rounded-xl shadow-md mb-2 object-cover"
                       />
                       <span className="text-xs font-bold leading-tight">{icon.name.replace("DOLSYX ", "")}</span>
                       <span className="text-[10px] text-[var(--theme-text-secondary)] mt-0.5 line-clamp-1">

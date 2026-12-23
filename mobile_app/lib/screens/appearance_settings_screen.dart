@@ -386,8 +386,15 @@ class _AppearanceSettingsScreenState extends State<AppearanceSettingsScreen> {
                                       ? [BoxShadow(color: AppTheme.primaryColor.withValues(alpha: 0.35), blurRadius: 8)]
                                       : null,
                                 ),
-                                child: Center(
-                                  child: Icon(Icons.chat_bubble_rounded, color: opt.bubbleColor, size: 24),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: Image.asset(
+                                    'assets/icon/app_icon_${opt.id}.png',
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, __, ___) => Center(
+                                      child: Icon(Icons.chat_bubble_rounded, color: opt.bubbleColor, size: 24),
+                                    ),
+                                  ),
                                 ),
                               ),
                               const SizedBox(height: 5),

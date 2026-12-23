@@ -4,8 +4,8 @@
   "description": "Experience premium, modern, real-time messaging with DOLSYX Chatting Web Application.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#F4F7FA",
-  "theme_color": "#10B981",
+  "background_color": "#4C0519",
+  "theme_color": "#BE123C",
   "orientation": "portrait-primary",
   "icons": [
     {

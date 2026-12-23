@@ -1,13 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <defs>
-    <linearGradient id="g_gradient" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#7c3aed"/>
-      <stop offset="100%" stop-color="#ec4899"/>
-    </linearGradient>
-  </defs>
-  <rect width="512" height="512" rx="112" fill="url(#g_gradient)"/>
-  <rect x="102" y="102" width="308" height="308" rx="96" fill="#ffffff"/>
-  <polygon points="122,366 88,426 184,394" fill="#ffffff"/>
-  <path d="M188 176 L188 336 M188 176 A80 80 0 0 1 188 336" fill="none" stroke="#6d28d9" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="256" cy="256" r="24" fill="#6d28d9"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs><linearGradient id="bg16" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#500724"/>
+          <stop offset="50%" stop-color="#DB2777"/>
+          <stop offset="100%" stop-color="#FB923C"/>
+        </linearGradient></defs>
+  <rect width="512" height="512" rx="116" fill="url(#bg16)"/>
+  <path d="M156 112 H356 C388 112 412 136 412 168 V304 C412 336 388 360 356 360 H208 L128 404 C118 410 108 400 112 390 L130 344 C110 332 100 314 100 292 V168 C100 136 124 112 156 112 Z" fill="#FFFFFF"/>
+        <rect x="186" y="206" width="28" height="68" rx="14" fill="#BE185D"/>
+        <rect x="242" y="172" width="28" height="136" rx="14" fill="#DB2777"/>
+        <rect x="298" y="206" width="28" height="68" rx="14" fill="#EA580C"/>
 </svg>

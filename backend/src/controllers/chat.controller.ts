@@ -6,6 +6,8 @@ import { evaluatePrivacyInMemory, canViewProfilePhoto, canViewAbout, canViewLast
 import { encryptionService } from "../services/encryption.service.js";
 import { sendPushNotification } from "../config/firebase.config.js";
 import { maybeRunServerlessRelayCleanup, runServerRelayCleanup } from "../utils/cron.jobs.js";
+import { serializeLocationSession } from "../services/location.service.js";
+import { serializePoll } from "../services/poll.service.js";
 
 // ── Serverless-Compatible Live Typing & Online Presence Store ─────────────────
 // Works seamlessly across both persistent Socket.IO and multi-instance Vercel Serverless
@@ -363,6 +365,29 @@ export const getMessages = async (req: AuthRequest, res: Response): Promise<void
         receipts: true,
         reactions: true,
         parentMessage: true,
+        locationSharing: {
+          include: {
+            user: { select: { id: true, username: true, avatarUrl: true } },
+          },
+        },
+        locationRequest: {
+          include: {
+            requester: { select: { id: true, username: true, avatarUrl: true } },
+            targetUser: { select: { id: true, username: true, avatarUrl: true } },
+          },
+        },
+        poll: {
+          include: {
+            creator: { select: { id: true, username: true, avatarUrl: true } },
+            options: { orderBy: { position: "asc" } },
+            votes: {
+              include: {
+                user: { select: { id: true, username: true, avatarUrl: true } },
+              },
+              orderBy: { createdAt: "asc" },
+            },
+          },
+        },
       },
     };
 
@@ -472,16 +497,31 @@ export const getMessages = async (req: AuthRequest, res: Response): Promise<void
     );
 
     // Decrypt any at-rest server encryption layers (leaves client E2EE payloads intact for client decryption)
-    const processedMessages = messages.map((m: any) => ({
-      ...m,
-      content: encryptionService.decrypt(m.content || ""),
-      parentMessage: m.parentMessage
-        ? {
-            ...m.parentMessage,
-            content: encryptionService.decrypt(m.parentMessage.content || ""),
-          }
-        : null,
-    }));
+    const processedMessages = messages.map((m: any) => {
+      const decryptedContent = encryptionService.decrypt(m.content || "");
+      const serializedPoll = m.poll ? serializePoll(m.poll, userId) : null;
+      const serializedSession = m.locationSharing ? serializeLocationSession(m.locationSharing) : null;
+
+      return {
+        ...m,
+        content: serializedPoll
+          ? JSON.stringify({ mediaType: "POLL", ...serializedPoll })
+          : decryptedContent,
+        poll: serializedPoll,
+        locationSharing: serializedSession,
+        isLiveEnded: serializedSession
+          ? serializedSession.status !== "ACTIVE"
+          : m.isLiveEnded,
+        latitude: serializedSession?.latitude ?? m.latitude,
+        longitude: serializedSession?.longitude ?? m.longitude,
+        parentMessage: m.parentMessage
+          ? {
+              ...m.parentMessage,
+              content: encryptionService.decrypt(m.parentMessage.content || ""),
+            }
+          : null,
+      };
+    });
 
     res.json(processedMessages);
   } catch (error) {
@@ -518,7 +558,7 @@ export const getMediaMessages = async (req: AuthRequest, res: Response): Promise
         isViewOnce: false, // Privacy: Never leak View-Once media in shared gallery
         deletedForUsers: { none: { userId } },
         mediaType: {
-          notIn: ["CALL_LOG", "SYSTEM", "LOCATION"],
+          notIn: ["CALL_LOG", "SYSTEM", "LOCATION", "LOCATION_REQUEST", "POLL"],
         },
       },
       orderBy: { createdAt: "desc" },

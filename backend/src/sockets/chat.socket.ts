@@ -10,6 +10,8 @@ import { sendPushNotification } from "../config/firebase.config.js";
 import { canViewOnline, canViewLastSeen, evaluatePrivacyInMemory } from "../utils/privacy.engine.js";
 import { AIService } from "../ai/ai-service.js";
 import { timerToExpiresAt } from "../utils/cron.jobs.js"; // Phase 22
+import * as locationService from "../services/location.service.js";
+import * as pollService from "../services/poll.service.js";
 
 const JWT_SECRET = process.env.JWT_SECRET || "dolsyx_super_secret_key_123456";
 
@@ -1203,106 +1205,168 @@ export const initChatSocket = (io: Server) => {
       }
     });
 
-    // Handle voting on polls in real time across all platforms (100% E2EE Zero-Knowledge)
-    socket.on("vote_poll", async (data: { conversationId: string; messageId: string; optionId: number; encryptedContent?: string }) => {
+    const emitChatBroadcast = (chatId: string, participantIds: string[], event: string, payload: any) => {
+      io.to(chatId).emit(event, payload);
+      for (const pid of participantIds) {
+        io.to(pid).except(chatId).emit(event, payload);
+      }
+    };
+
+    // ─── Interactive Polls (Validated, Transactional, Anonymous-Safe) ─────────
+    socket.on("poll:create", async (data: any, ack?: (res: any) => void) => {
       try {
-        const { conversationId, messageId, optionId, encryptedContent } = data;
-        if (!conversationId || !messageId) return;
-
-        // If client provided 100% E2EE encrypted content, store ciphertext directly without inspecting
-        if (encryptedContent && typeof encryptedContent === "string") {
-          await prisma.message.update({
-            where: { id: messageId },
-            data: { content: encryptedContent },
-          });
-
-          const payload = {
-            conversationId,
-            messageId,
-            content: encryptedContent,
-          };
-
-          io.to(conversationId).emit("poll_updated", payload);
-          const participants = await prisma.participant.findMany({
-            where: { conversationId },
-            select: { userId: true },
-          });
-          participants.forEach((p) => {
-            io.to(p.userId).emit("poll_updated", payload);
-          });
-          return;
-        }
-
-        if (optionId === undefined) return;
-
-        const targetMessage = await prisma.message.findUnique({
-          where: { id: messageId },
+        const chatId = data?.chatId || data?.conversationId;
+        const result = await pollService.createPoll({
+          userId,
+          chatId,
+          question: data?.question,
+          options: data?.options,
+          allowMultipleAnswers: Boolean(data?.allowMultipleAnswers),
+          hideVoterIdentities: Boolean(data?.hideVoterIdentities),
+          allowAddingOptions: Boolean(data?.allowAddingOptions),
+          expiresAt: data?.expiresAt ?? null,
         });
 
-        if (!targetMessage) return;
+        emitChatBroadcast(chatId, result.participantIds, "new_message", {
+          message: result.message,
+          conversationId: chatId,
+        });
+        emitChatBroadcast(chatId, result.participantIds, "poll:create", {
+          chatId,
+          conversationId: chatId,
+          poll: result.publicPoll,
+          message: result.message,
+        });
+        ack?.({ ok: true, poll: result.poll, message: result.message });
+      } catch (err: any) {
+        ack?.({ ok: false, message: err?.message || "Failed to create poll" });
+      }
+    });
 
-        let contentStr = targetMessage.content;
-        try {
-          contentStr = encryptionService.decrypt(contentStr);
-        } catch (_) {}
+    socket.on("poll:vote", async (data: any, ack?: (res: any) => void) => {
+      try {
+        const result = await pollService.voteOnPoll({
+          userId,
+          pollId: data?.pollId,
+          optionId: data?.optionId,
+          optionIds: data?.optionIds,
+          action: data?.action,
+        });
 
-        if (!contentStr || !contentStr.startsWith("{")) return;
+        const broadcastPayload = {
+          chatId: result.chatId,
+          conversationId: result.chatId,
+          pollId: result.publicPoll.id,
+          messageId: result.publicPoll.messageId,
+          poll: result.publicPoll,
+        };
+        emitChatBroadcast(result.chatId, result.participantIds, "poll:vote:update", broadcastPayload);
+        emitChatBroadcast(result.chatId, result.participantIds, "poll:results", broadcastPayload);
+        ack?.({ ok: true, poll: result.poll });
+      } catch (err: any) {
+        ack?.({ ok: false, message: err?.message || "Failed to record vote" });
+      }
+    });
 
-        let pollData: any = {};
-        try {
-          pollData = JSON.parse(contentStr);
-        } catch (_) {
-          return;
-        }
+    socket.on("poll:option:add", async (data: any, ack?: (res: any) => void) => {
+      try {
+        const result = await pollService.addPollOption({
+          userId,
+          pollId: data?.pollId,
+          optionText: data?.optionText,
+        });
+        const payload = {
+          chatId: result.chatId,
+          conversationId: result.chatId,
+          pollId: data?.pollId,
+          messageId: result.publicPoll.messageId,
+          option: result.newOption,
+          poll: result.publicPoll,
+        };
+        emitChatBroadcast(result.chatId, result.participantIds, "poll:option:add", payload);
+        emitChatBroadcast(result.chatId, result.participantIds, "poll:results", payload);
+        ack?.({ ok: true, option: result.newOption, poll: result.poll });
+      } catch (err: any) {
+        ack?.({ ok: false, message: err?.message || "Failed to add option" });
+      }
+    });
 
-        const options: any[] = pollData.options || [];
-        const targetOpt = options.find((o) => o.id === optionId);
-        if (!targetOpt) return;
+    socket.on("poll:edit", async (data: any, ack?: (res: any) => void) => {
+      try {
+        const result = await pollService.editPollQuestion({
+          userId,
+          pollId: data?.pollId,
+          question: data?.question,
+        });
+        emitChatBroadcast(result.chatId, result.participantIds, "poll:results", {
+          chatId: result.chatId,
+          conversationId: result.chatId,
+          pollId: data?.pollId,
+          messageId: result.publicPoll.messageId,
+          poll: result.publicPoll,
+        });
+        ack?.({ ok: true, poll: result.poll });
+      } catch (err: any) {
+        ack?.({ ok: false, message: err?.message || "Failed to edit poll" });
+      }
+    });
 
-        if (!targetOpt.votes) targetOpt.votes = [];
-        const votes: string[] = targetOpt.votes;
+    socket.on("poll:close", async (data: any, ack?: (res: any) => void) => {
+      try {
+        const result = await pollService.closePoll({
+          userId,
+          pollId: data?.pollId,
+        });
+        emitChatBroadcast(result.chatId, result.participantIds, "poll:close", {
+          chatId: result.chatId,
+          conversationId: result.chatId,
+          pollId: data?.pollId,
+          messageId: result.publicPoll.messageId,
+          poll: result.publicPoll,
+        });
+        ack?.({ ok: true, poll: result.poll });
+      } catch (err: any) {
+        ack?.({ ok: false, message: err?.message || "Failed to close poll" });
+      }
+    });
 
-        const userIndex = votes.indexOf(userId);
-        if (userIndex !== -1) {
-          votes.splice(userIndex, 1);
-        } else {
-          // If single choice poll (allowMultiple == false), clear previous votes
-          if (!pollData.allowMultiple) {
-            options.forEach((opt) => {
-              if (opt.votes) {
-                const idx = opt.votes.indexOf(userId);
-                if (idx !== -1) opt.votes.splice(idx, 1);
-              }
+    socket.on("poll:delete", async (data: any, ack?: (res: any) => void) => {
+      try {
+        const scope = data?.scope === "ME" ? "ME" : "EVERYONE";
+        const result = await pollService.deletePoll({
+          userId,
+          pollId: data?.pollId,
+          scope,
+        });
+        if (result.scope === "EVERYONE") {
+          emitChatBroadcast(result.chatId, result.participantIds, "poll:delete", {
+            chatId: result.chatId,
+            conversationId: result.chatId,
+            pollId: data?.pollId,
+            messageId: result.messageId,
+          });
+          if (result.messageId) {
+            emitChatBroadcast(result.chatId, result.participantIds, "message_deleted", {
+              conversationId: result.chatId,
+              messageId: result.messageId,
             });
           }
-          votes.push(userId);
         }
+        ack?.({ ok: true, ...result });
+      } catch (err: any) {
+        ack?.({ ok: false, message: err?.message || "Failed to delete poll" });
+      }
+    });
 
-        pollData.options = options;
-        const updatedJson = JSON.stringify(pollData);
-
-        await prisma.message.update({
-          where: { id: messageId },
-          data: { content: updatedJson },
+    socket.on("poll:results", async (data: any, ack?: (res: any) => void) => {
+      try {
+        const poll = await pollService.getPollDetails({
+          userId,
+          pollId: data?.pollId,
         });
-
-        const participants = await prisma.participant.findMany({
-          where: { conversationId },
-          select: { userId: true },
-        });
-
-        const payload = {
-          conversationId,
-          messageId,
-          content: updatedJson,
-        };
-
-        io.to(conversationId).emit("poll_updated", payload);
-        participants.forEach((p) => {
-          io.to(p.userId).emit("poll_updated", payload);
-        });
-      } catch (error) {
-        console.error("Socket vote_poll error:", error);
+        ack?.({ ok: true, poll });
+      } catch (err: any) {
+        ack?.({ ok: false, message: err?.message || "Failed to load poll results" });
       }
     });
 
@@ -1853,43 +1917,214 @@ export const initChatSocket = (io: Server) => {
       }
     });
 
-    // Realtime Live Location Update
-    socket.on("live_location_update", async (data: { conversationId: string; messageId: string; latitude: number; longitude: number }) => {
+    // ─── WhatsApp-Level Live Location Sharing & Requests ─────────────────────
+    const emitLocBroadcast = (chatId: string, participantIds: string[], event: string, payload: any) => {
+      io.to(chatId).emit(event, payload);
+      for (const pid of participantIds) {
+        io.to(pid).except(chatId).emit(event, payload);
+      }
+    };
+
+    socket.on("location:start", async (data: any, ack?: (res: any) => void) => {
       try {
-        const { conversationId, messageId, latitude, longitude } = data;
-        await prisma.message.update({
-          where: { id: messageId },
-          data: { latitude, longitude },
+        const chatId = data?.chatId || data?.conversationId;
+        const result = await locationService.startLiveLocation({
+          userId,
+          chatId,
+          durationMinutes: Number(data?.durationMinutes ?? 15),
+          latitude: data?.latitude,
+          longitude: data?.longitude,
+          accuracy: data?.accuracy,
+          speed: data?.speed,
+          heading: data?.heading,
+          caption: data?.caption,
+          requestId: data?.requestId,
         });
 
-        io.to(conversationId).emit("live_location_updated", {
-          conversationId,
-          messageId,
-          userId,
-          latitude,
-          longitude,
+        emitLocBroadcast(chatId, result.participantIds, "new_message", {
+          message: result.message,
+          conversationId: chatId,
         });
-      } catch (err) {
-        console.error("Error updating live location:", err);
+        emitLocBroadcast(chatId, result.participantIds, "location:start", {
+          chatId,
+          conversationId: chatId,
+          session: result.session,
+          message: result.message,
+        });
+        for (const oldId of result.stoppedPreviousIds) {
+          emitLocBroadcast(chatId, result.participantIds, "location:stop", {
+            chatId,
+            conversationId: chatId,
+            sessionId: oldId,
+            userId,
+          });
+        }
+        if (result.updatedRequest) {
+          emitLocBroadcast(chatId, result.participantIds, "location:request:accepted", {
+            chatId,
+            request: result.updatedRequest,
+            session: result.session,
+          });
+        }
+        ack?.({ ok: true, session: result.session, message: result.message });
+      } catch (err: any) {
+        ack?.({ ok: false, message: err?.message || "Failed to start live location" });
       }
     });
 
-    // Stop Live Location
-    socket.on("stop_live_location", async (data: { conversationId: string; messageId: string }) => {
+    socket.on("location:update", async (data: any, ack?: (res: any) => void) => {
       try {
-        const { conversationId, messageId } = data;
-        await prisma.message.update({
-          where: { id: messageId },
-          data: { isLiveEnded: true },
+        const result = await locationService.updateLiveLocation({
+          userId,
+          sessionId: data?.sessionId,
+          latitude: data?.latitude,
+          longitude: data?.longitude,
+          accuracy: data?.accuracy,
+          speed: data?.speed,
+          heading: data?.heading,
+          timestamp: data?.timestamp,
         });
 
-        io.to(conversationId).emit("live_location_ended", {
-          conversationId,
-          messageId,
+        if (result.expired) {
+          emitLocBroadcast(result.session.chatId, result.participantIds, "location:expired", {
+            chatId: result.session.chatId,
+            conversationId: result.session.chatId,
+            sessionId: result.session.id,
+            messageId: result.session.messageId,
+            userId,
+            session: result.session,
+          });
+          ack?.({ ok: false, expired: true, session: result.session });
+          return;
+        }
+
+        emitLocBroadcast(result.session.chatId, result.participantIds, "location:update", {
+          chatId: result.session.chatId,
+          conversationId: result.session.chatId,
+          sessionId: result.session.id,
+          messageId: result.session.messageId,
           userId,
+          latitude: result.session.latitude,
+          longitude: result.session.longitude,
+          accuracy: result.session.accuracy,
+          speed: result.session.speed,
+          heading: result.session.heading,
+          timestamp: result.session.lastUpdatedAt,
+          remainingMs: result.session.remainingMs,
+          session: result.session,
         });
-      } catch (err) {
-        console.error("Error stopping live location:", err);
+        ack?.({ ok: true, session: result.session });
+      } catch (err: any) {
+        ack?.({ ok: false, message: err?.message || "Failed to update live location" });
+      }
+    });
+
+    socket.on("location:stop", async (data: any, ack?: (res: any) => void) => {
+      try {
+        const result = await locationService.stopLiveLocation({
+          userId,
+          sessionId: data?.sessionId,
+          messageId: data?.messageId,
+        });
+        emitLocBroadcast(result.session.chatId, result.participantIds, "location:stop", {
+          chatId: result.session.chatId,
+          conversationId: result.session.chatId,
+          sessionId: result.session.id,
+          messageId: result.session.messageId,
+          userId,
+          session: result.session,
+        });
+        ack?.({ ok: true, session: result.session });
+      } catch (err: any) {
+        ack?.({ ok: false, message: err?.message || "Failed to stop live location" });
+      }
+    });
+
+    socket.on("location:request", async (data: any, ack?: (res: any) => void) => {
+      try {
+        const chatId = data?.chatId || data?.conversationId;
+        const result = await locationService.createLocationRequest({
+          userId,
+          chatId,
+          targetUserId: data?.targetUserId,
+          note: data?.note,
+        });
+        emitLocBroadcast(chatId, result.participantIds, "new_message", {
+          message: result.message,
+          conversationId: chatId,
+        });
+        emitLocBroadcast(chatId, result.participantIds, "location:request", {
+          chatId,
+          conversationId: chatId,
+          request: result.request,
+          message: result.message,
+        });
+        ack?.({ ok: true, request: result.request, message: result.message });
+      } catch (err: any) {
+        ack?.({ ok: false, message: err?.message || "Failed to request location" });
+      }
+    });
+
+    socket.on("location:request:respond", async (data: any, ack?: (res: any) => void) => {
+      try {
+        const result = await locationService.respondToLocationRequest({
+          userId,
+          requestId: data?.requestId,
+          action: data?.action,
+          latitude: data?.latitude,
+          longitude: data?.longitude,
+          accuracy: data?.accuracy,
+          speed: data?.speed,
+          heading: data?.heading,
+          durationMinutes: data?.durationMinutes,
+          caption: data?.caption,
+        });
+        const chatId = result.request?.chatId;
+        if (chatId) {
+          if (result.status === "REJECTED") {
+            emitLocBroadcast(chatId, result.participantIds, "location:request:rejected", {
+              chatId,
+              conversationId: chatId,
+              request: result.request,
+            });
+          } else {
+            if ("message" in result && result.message) {
+              emitLocBroadcast(chatId, result.participantIds, "new_message", {
+                message: result.message,
+                conversationId: chatId,
+              });
+            }
+            emitLocBroadcast(chatId, result.participantIds, "location:request:accepted", {
+              chatId,
+              conversationId: chatId,
+              request: result.request,
+              session: "session" in result ? result.session : undefined,
+              message: "message" in result ? result.message : undefined,
+            });
+            if ("session" in result && result.session) {
+              emitLocBroadcast(chatId, result.participantIds, "location:start", {
+                chatId,
+                conversationId: chatId,
+                session: result.session,
+                message: "message" in result ? result.message : undefined,
+              });
+            }
+          }
+        }
+        ack?.({ ok: true, ...result });
+      } catch (err: any) {
+        ack?.({ ok: false, message: err?.message || "Failed to respond to location request" });
+      }
+    });
+
+    socket.on("location:status", async (data: any, ack?: (res: any) => void) => {
+      try {
+        const chatId = data?.chatId || data?.conversationId;
+        const statusData = await locationService.getActiveLocationsForChat({ userId, chatId });
+        socket.emit("location:status", { chatId, ...statusData });
+        ack?.({ ok: true, chatId, ...statusData });
+      } catch (err: any) {
+        ack?.({ ok: false, message: err?.message || "Failed to load active locations" });
       }
     });
 

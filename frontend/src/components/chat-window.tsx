@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
+import dynamic from "next/dynamic";
 import TwemojiText from "./twemoji-text";
 import AnimatedEmoji from "./animated-emoji";
 import { useAuth, API_URL } from "@/context/auth-context";
@@ -12,6 +13,14 @@ import { useToast } from "@/context/toast-context";
 import { Chat } from "./chat-sidebar";
 import GroupProfileModal from "./group-profile-modal";
 import WallpaperModal from "./wallpaper-modal";
+import LocationShareModal from "./location-share-modal";
+import CreatePollModal from "./create-poll-modal";
+import ViewPollVotesModal from "./view-poll-votes-modal";
+import type { LiveSessionInfo } from "./live-location-map-modal";
+
+const LiveLocationMapModal = dynamic(() => import("./live-location-map-modal"), {
+  ssr: false,
+});
 import { ReactionPopup } from "./reaction-popup";
 import { DecryptedImage, DecryptedVideo } from "./decrypted-media";
 import {
@@ -48,6 +57,9 @@ import {
   Lock,
   IndianRupee,
   Users,
+  BarChart3,
+  EyeOff,
+  Plus,
 } from "lucide-react";
 import { Socket } from "socket.io-client";
 import EmojiPicker, { EmojiClickData, Theme } from "emoji-picker-react";
@@ -102,7 +114,16 @@ interface Message {
   isViewOnce?: boolean;
   isViewed?: boolean;
   mediaUrl?: string | null;
-  mediaType?: "TEXT" | "IMAGE" | "VIDEO" | "FILE" | "AUDIO" | "CODE_SNIPPET" | "STICKER" | "CALL_LOG" | "POLL" | "LOCATION" | null;
+  mediaType?: "TEXT" | "IMAGE" | "VIDEO" | "FILE" | "AUDIO" | "CODE_SNIPPET" | "STICKER" | "CALL_LOG" | "POLL" | "LOCATION" | "LOCATION_REQUEST" | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  locationTitle?: string | null;
+  isLiveLocation?: boolean;
+  liveExpiresAt?: string | null;
+  isLiveEnded?: boolean;
+  locationSharing?: any;
+  locationRequest?: any;
+  poll?: any;
   fileSize?: number;
   fileName?: string;
   sender: {
@@ -345,157 +366,480 @@ function CallLogMessage({ msg, isMe }: { msg: Message; isMe: boolean }) {
   );
 }
 
-function PollMessage({ msg, isMe, socket, user }: { msg: Message; isMe: boolean; socket: any; user: any }) {
-  let pollData: any = {};
+function PollMessage({
+  msg,
+  isMe,
+  socket,
+  user,
+  token,
+  onPollUpdated,
+  onOpenViewVotes,
+}: {
+  msg: Message;
+  isMe: boolean;
+  socket: any;
+  user: any;
+  token: string | null;
+  onPollUpdated: (updatedPoll: any, messageId: string) => void;
+  onOpenViewVotes: (poll: any) => void;
+}) {
+  let parsedContent: any = {};
   try {
-    pollData = typeof msg.content === "string" && msg.content.startsWith("{") ? JSON.parse(msg.content) : {};
+    parsedContent = typeof msg.content === "string" && msg.content.startsWith("{") ? JSON.parse(msg.content) : {};
   } catch (_) {}
 
-  const question = pollData.question || "Poll";
-  const options: any[] = pollData.options || [];
-  const myUserId = user?.id || "user";
-  const totalVotes = options.reduce((sum, opt) => sum + (opt.votes?.length || 0), 0);
+  const poll = msg.poll || parsedContent || {};
+  const pollId = String(poll.pollId || poll.id || "");
+  const question = poll.question || "Poll";
+  const options: any[] = Array.isArray(poll.options) ? poll.options : [];
+  const allowMultiple = Boolean(poll.allowMultipleAnswers ?? poll.allowMultiple);
+  const isAnonymous = Boolean(poll.hideVoterIdentities);
+  const allowAddingOptions = Boolean(poll.allowAddingOptions);
+  const status = String(poll.status || "OPEN").toUpperCase();
+  const isClosed =
+    status !== "OPEN" ||
+    (poll.expiresAt ? new Date(poll.expiresAt).getTime() <= Date.now() : false);
 
-  const handleVote = async (optionId: number) => {
-    const opt = options.find((o) => o.id === optionId);
-    if (!opt) return;
-    if (!opt.votes) opt.votes = [];
+  const myUserId = user?.id || "";
+  const [localMyVotes, setLocalMyVotes] = useState<string[] | null>(null);
+  const [addingOption, setAddingOption] = useState(false);
+  const [newOptionText, setNewOptionText] = useState("");
+  const [voting, setVoting] = useState(false);
 
-    const userVoted = opt.votes.includes(myUserId);
-    if (userVoted) {
-      opt.votes = opt.votes.filter((id: string) => id !== myUserId);
-    } else {
-      if (!pollData.allowMultiple) {
-        options.forEach((o) => {
-          if (o.votes) o.votes = o.votes.filter((id: string) => id !== myUserId);
+  const serverMyVotes: string[] = Array.isArray(poll.myVotes)
+    ? poll.myVotes.map((id: any) => String(id))
+    : options
+        .filter((o: any) => {
+          if (Array.isArray(o.voters)) {
+            return o.voters.some((v: any) => v.id === myUserId);
+          }
+          if (Array.isArray(o.votes)) {
+            return o.votes.includes(myUserId);
+          }
+          return false;
+        })
+        .map((o: any) => String(o.id));
+
+  const effectiveMyVotes = localMyVotes ?? serverMyVotes;
+
+  useEffect(() => {
+    setLocalMyVotes(null);
+  }, [msg.content, msg.poll]);
+
+  const totalParticipants =
+    typeof poll.totalParticipants === "number"
+      ? poll.totalParticipants
+      : typeof poll.totalVotes === "number"
+      ? poll.totalVotes
+      : options.reduce((sum, opt) => sum + (opt.voteCount ?? opt.votes?.length ?? 0), 0);
+
+  const handleVote = async (optionId: string) => {
+    if (!pollId || isClosed || voting) return;
+    const prev = [...effectiveMyVotes];
+    const already = prev.includes(optionId);
+    const next = already
+      ? prev.filter((id) => id !== optionId)
+      : allowMultiple
+      ? [...prev, optionId]
+      : [optionId];
+    setLocalMyVotes(next);
+    setVoting(true);
+
+    try {
+      if (socket && socket.connected) {
+        await new Promise<void>((resolve, reject) => {
+          const t = setTimeout(() => reject(new Error("timeout")), 5000);
+          socket.emit("poll:vote", { pollId, optionId, action: "TOGGLE" }, (ack: any) => {
+            clearTimeout(t);
+            if (ack?.ok && ack.poll) {
+              onPollUpdated(ack.poll, msg.id);
+              resolve();
+            } else {
+              reject(new Error(ack?.message || "Failed to vote"));
+            }
+          });
         });
+      } else if (token) {
+        const res = await fetch(`${API_URL}/polls/${pollId}/vote`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ optionId, action: "TOGGLE" }),
+        });
+        const data = await res.json();
+        if (res.ok && data.poll) {
+          onPollUpdated(data.poll, msg.id);
+        } else {
+          setLocalMyVotes(prev);
+        }
       }
-      opt.votes.push(myUserId);
+    } catch {
+      if (token) {
+        try {
+          const res = await fetch(`${API_URL}/polls/${pollId}/vote`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ optionId, action: "TOGGLE" }),
+          });
+          const data = await res.json();
+          if (res.ok && data.poll) onPollUpdated(data.poll, msg.id);
+          else setLocalMyVotes(prev);
+        } catch {
+          setLocalMyVotes(prev);
+        }
+      } else {
+        setLocalMyVotes(prev);
+      }
+    } finally {
+      setVoting(false);
     }
+  };
 
-    if (socket && socket.connected) {
-      let encryptedContent: string | undefined;
-      try {
-        encryptedContent = await encryptConversationPayload(
-          msg.conversationId,
-          JSON.stringify(pollData)
-        );
-      } catch (_) {}
-
-      socket.emit("vote_poll", {
-        conversationId: msg.conversationId,
-        messageId: msg.id,
-        optionId: optionId,
-        ...(encryptedContent ? { encryptedContent } : {}),
-      });
+  const handleAddOption = async () => {
+    if (!pollId || !newOptionText.trim() || !token) return;
+    const res = await fetch(`${API_URL}/polls/${pollId}/options`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ optionText: newOptionText.trim() }),
+    });
+    const data = await res.json();
+    if (res.ok && data.poll) {
+      onPollUpdated(data.poll, msg.id);
+      setNewOptionText("");
+      setAddingOption(false);
     }
   };
 
   return (
     <div
-      className={`w-[270px] rounded-2xl p-4 shadow-lg text-left select-none border ${
+      className={`w-[280px] rounded-2xl p-4 shadow-lg text-left select-none border ${
         isMe
           ? "bg-[var(--theme-bubble-sent)] text-[var(--theme-bubble-sent-text)] border-transparent"
           : "bg-[var(--theme-bubble-received)] text-[var(--theme-bubble-received-text)] border-[var(--theme-border-color)]"
       }`}
     >
+      <div className="flex items-center justify-between gap-2 mb-1.5 text-[11px] opacity-80">
+        <span className="truncate font-semibold">{poll.creatorName || msg.sender?.username || "Poll"}</span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {isAnonymous && <EyeOff className="w-3.5 h-3.5" />}
+          <span className="px-1.5 py-0.5 rounded bg-black/20 font-bold text-[10px]">
+            {isClosed ? (status === "OPEN" ? "EXPIRED" : status) : allowMultiple ? "MULTI" : "SINGLE"}
+          </span>
+        </div>
+      </div>
       <h4 className="font-bold text-[16px] leading-tight mb-3">{question}</h4>
-      <div className="space-y-3">
+      <div className="space-y-2.5">
         {options.map((opt) => {
-          const votes: string[] = opt.votes || [];
-          const userVoted = votes.includes(myUserId);
-          const pct = totalVotes > 0 ? Math.round((votes.length / totalVotes) * 100) : 0;
+          const optId = String(opt.id);
+          const count = opt.voteCount ?? opt.votes?.length ?? 0;
+          const pct =
+            typeof opt.percentage === "number"
+              ? opt.percentage
+              : totalParticipants > 0
+              ? Math.round((count / totalParticipants) * 100)
+              : 0;
+          const userVoted = effectiveMyVotes.includes(optId);
 
           return (
             <div
-              key={opt.id}
-              onClick={() => handleVote(opt.id)}
-              className="cursor-pointer group flex flex-col space-y-1.5"
+              key={optId}
+              onClick={() => handleVote(optId)}
+              className={`flex flex-col space-y-1 ${isClosed ? "opacity-80 cursor-default" : "cursor-pointer"}`}
             >
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center space-x-2 min-w-0">
                   <div
-                    className={`w-5 h-5 rounded-full flex items-center justify-center border ${
-                      userVoted ? "border-sky-400 bg-sky-400/20 text-sky-400" : "border-white/40 text-transparent"
+                    className={`w-4 h-4 ${allowMultiple ? "rounded" : "rounded-full"} flex items-center justify-center border shrink-0 ${
+                      userVoted ? "border-emerald-400 bg-emerald-400/20" : "border-current/40"
                     }`}
                   >
-                    <div className={`w-2.5 h-2.5 rounded-full ${userVoted ? "bg-sky-400" : "bg-transparent"}`} />
+                    {userVoted && (
+                      <div className={`w-2 h-2 ${allowMultiple ? "rounded-[2px]" : "rounded-full"} bg-emerald-400`} />
+                    )}
                   </div>
-                  <span className="text-[14px] font-medium truncate">{opt.text}</span>
+                  <span className="text-[14px] font-medium truncate">{opt.text ?? opt.optionText}</span>
                 </div>
-                {votes.length > 0 && <span className="text-[12px] opacity-75 ml-2">{votes.length}</span>}
+                <span className="text-[11px] opacity-75 shrink-0">
+                  {count} ({pct}%)
+                </span>
               </div>
               <div className="w-full bg-current/20 h-1.5 rounded-full overflow-hidden">
-                <div className="bg-current h-full transition-all duration-300" style={{ width: `${pct}%` }} />
+                <div className="bg-emerald-400 h-full transition-all duration-300" style={{ width: `${pct}%` }} />
               </div>
             </div>
           );
         })}
       </div>
-      <div className="mt-3 text-[11px] opacity-75 italic">{totalVotes} total votes</div>
+
+      {allowAddingOptions && !isClosed && options.length < 12 && (
+        <div className="mt-3">
+          {addingOption ? (
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                maxLength={100}
+                value={newOptionText}
+                onChange={(e) => setNewOptionText(e.target.value)}
+                placeholder="New option..."
+                className="flex-1 rounded-lg bg-black/20 px-2 py-1 text-xs focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleAddOption}
+                className="px-2 py-1 rounded-lg bg-[#00A884] text-white text-xs font-bold cursor-pointer"
+              >
+                Add
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setAddingOption(true)}
+              className="text-xs font-semibold text-sky-400 hover:underline flex items-center gap-1 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add option</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      <div className="mt-3 pt-2 border-t border-current/15 flex items-center justify-between text-[11px]">
+        <span className="opacity-75">
+          {totalParticipants} participant{totalParticipants === 1 ? "" : "s"}
+        </span>
+        {pollId && (
+          <button
+            type="button"
+            onClick={() => onOpenViewVotes(poll)}
+            className="px-2.5 py-0.5 rounded-full bg-black/20 text-sky-400 font-bold hover:bg-black/30 cursor-pointer"
+          >
+            View votes
+          </button>
+        )}
+      </div>
     </div>
   );
 }
 
-function LocationMessage({ msg, isMe }: { msg: Message; isMe: boolean }) {
-  let lat = (msg as any).latitude;
-  let lng = (msg as any).longitude;
-  let locTitle = (msg as any).locationTitle || ((msg as any).isLiveLocation ? "Sharing live location" : "Current Location");
-  let isLive = (msg as any).isLiveLocation;
-  let liveExpiresAt = (msg as any).liveExpiresAt;
-
-  if ((!lat || !lng) && typeof msg.content === "string" && msg.content.startsWith("{") && msg.content.endsWith("}")) {
+function LocationMessage({
+  msg,
+  isMe,
+  activeLiveSessions,
+  onOpenInteractiveMap,
+  onStopSharing,
+}: {
+  msg: Message;
+  isMe: boolean;
+  activeLiveSessions: LiveSessionInfo[];
+  onOpenInteractiveMap: (opts: {
+    isLiveMode: boolean;
+    lat: number;
+    lng: number;
+    title: string;
+    focusSessionId?: string | null;
+  }) => void;
+  onStopSharing: (sessionId?: string, messageId?: string) => Promise<void>;
+}) {
+  let decoded: any = {};
+  if (typeof msg.content === "string" && msg.content.startsWith("{") && msg.content.endsWith("}")) {
     try {
-      const decoded = JSON.parse(msg.content);
-      lat = decoded.latitude || 12.9716;
-      lng = decoded.longitude || 77.5946;
-      locTitle = decoded.locationTitle || (decoded.isLiveLocation ? "Sharing live location" : "Current Location");
-      isLive = decoded.isLiveLocation || false;
-      liveExpiresAt = decoded.liveExpiresAt || null;
+      decoded = JSON.parse(msg.content);
     } catch (_) {}
   }
 
-  const safeLat = lat || 12.9716;
-  const safeLng = lng || 77.5946;
+  const sessionId: string | undefined = decoded.sessionId || msg.locationSharing?.id || undefined;
+  const matchedLive = sessionId
+    ? activeLiveSessions.find((s) => (s.id || s.sessionId) === sessionId)
+    : undefined;
 
-  const openMap = () => {
-    window.open(`https://www.google.com/maps/search/?api=1&query=${safeLat},${safeLng}`, "_blank");
-  };
+  const lat: number | null =
+    matchedLive?.latitude ?? msg.latitude ?? decoded.latitude ?? msg.locationSharing?.latitude ?? null;
+  const lng: number | null =
+    matchedLive?.longitude ?? msg.longitude ?? decoded.longitude ?? msg.locationSharing?.longitude ?? null;
+  const locTitle =
+    decoded.locationTitle ||
+    decoded.caption ||
+    msg.locationTitle ||
+    (msg.isLiveLocation || decoded.isLiveLocation ? "Live Location" : "Current Location");
+  const isLive = Boolean(matchedLive || msg.isLiveLocation || decoded.isLiveLocation);
+  const liveExpiresAt = matchedLive?.expiresAt || msg.liveExpiresAt || decoded.expiresAt || decoded.liveExpiresAt || null;
+  const isEnded = Boolean(
+    msg.isLiveEnded ||
+      decoded.status === "STOPPED" ||
+      decoded.status === "EXPIRED" ||
+      (matchedLive && matchedLive.status !== "ACTIVE") ||
+      (isLive && liveExpiresAt && new Date(liveExpiresAt).getTime() <= Date.now())
+  );
+
+  if (lat === null || lng === null) {
+    return (
+      <div className="rounded-2xl p-3 text-xs bg-[var(--theme-bubble-received)]">
+        Location unavailable
+      </div>
+    );
+  }
 
   return (
     <div
-      className={`rounded-2xl p-3 shadow-md max-w-xs text-left ${
+      className={`rounded-2xl p-3 shadow-md w-[260px] text-left ${
         isMe
           ? "bg-[var(--theme-bubble-sent)] text-[var(--theme-bubble-sent-text)]"
           : "bg-[var(--theme-bubble-received)] text-[var(--theme-bubble-received-text)]"
       }`}
     >
-      <div className="flex items-center space-x-2 mb-2">
-        <MapPin className={`w-5 h-5 ${isLive ? "text-emerald-400 animate-pulse" : "text-rose-500"}`} />
-        <span className="font-bold text-[14px] truncate">{locTitle}</span>
+      <div className="flex items-center justify-between gap-2 mb-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <MapPin className={`w-4 h-4 shrink-0 ${isLive && !isEnded ? "text-emerald-400 animate-pulse" : "text-rose-400"}`} />
+          <span className="font-bold text-[13px] truncate">{locTitle}</span>
+        </div>
+        {isLive && (
+          <span
+            className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+              isEnded ? "bg-black/30 text-white/70" : "bg-emerald-500 text-white"
+            }`}
+          >
+            {isEnded ? "ENDED" : "LIVE"}
+          </span>
+        )}
       </div>
       <div
-        onClick={openMap}
-        className="relative w-[220px] h-[130px] rounded-xl overflow-hidden cursor-pointer group bg-zinc-900 border border-white/10"
+        onClick={() =>
+          onOpenInteractiveMap({
+            isLiveMode: isLive,
+            lat,
+            lng,
+            title: locTitle,
+            focusSessionId: sessionId || null,
+          })
+        }
+        className="relative w-full h-[132px] rounded-xl overflow-hidden cursor-pointer group bg-slate-900 border border-white/10 flex flex-col items-center justify-center"
       >
-        <img
-          src={`https://static-maps.yandex.ru/1.x/?lang=en_US&ll=${safeLng},${safeLat}&z=14&l=map&pt=${safeLng},${safeLat},pm2rdm`}
-          alt="Map Location"
-          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-          onError={(e: any) => {
-            e.target.style.display = "none";
-          }}
-        />
-        <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/40 group-hover:bg-black/20 transition-colors">
-          <div className="bg-violet-600 hover:bg-violet-500 text-white text-[12px] font-bold px-3 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5 transition-transform group-hover:scale-105">
-            <MapPin className="w-3.5 h-3.5" />
-            <span>Open Map</span>
-          </div>
+        <div className="text-[11px] font-mono text-white/80 mb-2">
+          {lat.toFixed(5)}, {lng.toFixed(5)}
+        </div>
+        <div className="bg-[#00A884] group-hover:bg-[#019675] text-white text-[12px] font-bold px-3.5 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5 transition-transform group-hover:scale-105">
+          <MapPin className="w-3.5 h-3.5" />
+          <span>{isLive && !isEnded ? "View Live Map" : "Open Interactive Map"}</span>
         </div>
       </div>
-      {isLive && liveExpiresAt && (
-        <div className="mt-2 text-[11px] opacity-75 italic">
-          Expires: {new Date(liveExpiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+      {isLive && liveExpiresAt && !isEnded && (
+        <div className="mt-2 text-[11px] opacity-80">
+          Expires at {new Date(liveExpiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+        </div>
+      )}
+      {isMe && isLive && !isEnded && (
+        <button
+          type="button"
+          onClick={() => onStopSharing(sessionId, msg.id)}
+          className="mt-2 w-full py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 text-xs font-bold cursor-pointer"
+        >
+          Stop sharing
+        </button>
+      )}
+    </div>
+  );
+}
+
+function LocationRequestMessage({
+  msg,
+  isMe,
+  onRespond,
+}: {
+  msg: Message;
+  isMe: boolean;
+  onRespond: (requestId: string, action: "ACCEPT_CURRENT" | "ACCEPT_LIVE" | "DECLINE", durationMinutes?: number) => Promise<void>;
+}) {
+  let req: any = msg.locationRequest || {};
+  if (!req.requestId && !req.id && typeof msg.content === "string" && msg.content.startsWith("{")) {
+    try {
+      req = JSON.parse(msg.content);
+    } catch (_) {}
+  }
+
+  const requestId = String(req.requestId || req.id || "");
+  const status = String(req.status || "PENDING").toUpperCase();
+  const responseType = String(req.responseType || "").toUpperCase();
+  const note = req.note || "";
+  const [busy, setBusy] = useState(false);
+
+  return (
+    <div
+      className={`rounded-2xl p-3.5 shadow-md w-[265px] text-left space-y-2 ${
+        isMe
+          ? "bg-[var(--theme-bubble-sent)] text-[var(--theme-bubble-sent-text)]"
+          : "bg-[var(--theme-bubble-received)] text-[var(--theme-bubble-received-text)]"
+      }`}
+    >
+      <div className="text-[13px] font-bold">
+        {isMe ? "Location Request Sent" : `${msg.sender?.username || "Participant"} requested your location`}
+      </div>
+      {note && <p className="text-xs opacity-85">{note}</p>}
+      {status === "REJECTED" ? (
+        <div className="text-xs text-rose-400 font-semibold">Declined</div>
+      ) : status === "ACCEPTED" ? (
+        <div className="text-xs text-emerald-400 font-semibold">
+          {responseType === "LIVE" ? "Shared live location" : "Shared current location"}
+        </div>
+      ) : isMe ? (
+        <div className="text-xs opacity-70 italic">Waiting for explicit consent...</div>
+      ) : (
+        <div className="space-y-1.5 pt-1">
+          <button
+            type="button"
+            disabled={busy || !requestId}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await onRespond(requestId, "ACCEPT_CURRENT");
+              } finally {
+                setBusy(false);
+              }
+            }}
+            className="w-full py-1.5 rounded-xl bg-[#00A884] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+          >
+            Share Current Location
+          </button>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              disabled={busy || !requestId}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await onRespond(requestId, "ACCEPT_LIVE", 15);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="py-1.5 rounded-xl border border-current/25 text-xs font-semibold cursor-pointer disabled:opacity-50"
+            >
+              Live 15m
+            </button>
+            <button
+              type="button"
+              disabled={busy || !requestId}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await onRespond(requestId, "DECLINE");
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="py-1.5 rounded-xl text-rose-400 hover:bg-rose-500/10 text-xs font-semibold cursor-pointer disabled:opacity-50"
+            >
+              Decline
+            </button>
+          </div>
         </div>
       )}
     </div>
@@ -667,6 +1011,23 @@ export default function ChatWindow({
   // File Upload State
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isUploadingFile, setIsUploadingFile] = useState(false);
+
+  // Live Location & Polls State
+  const [showAttachMenu, setShowAttachMenu] = useState(false);
+  const [showLocationModal, setShowLocationModal] = useState(false);
+  const [showPollModal, setShowPollModal] = useState(false);
+  const [viewingPoll, setViewingPoll] = useState<any | null>(null);
+  const [activeLiveSessions, setActiveLiveSessions] = useState<LiveSessionInfo[]>([]);
+  const [mapModalState, setMapModalState] = useState<{
+    open: boolean;
+    isLiveMode: boolean;
+    lat: number;
+    lng: number;
+    title: string;
+    focusSessionId?: string | null;
+  }>({ open: false, isLiveMode: false, lat: 0, lng: 0, title: "Location" });
+  const watchPositionIdRef = useRef<number | null>(null);
+  const myLiveShareRef = useRef<{ sessionId: string; expiresAtMs: number; lastSentLat?: number; lastSentLng?: number; lastSentMs?: number } | null>(null);
 
   // View Once States
   const [activeViewOnceMessage, setActiveViewOnceMessage] = useState<Message | null>(null);
@@ -1538,6 +1899,62 @@ export default function ChatWindow({
       }
     };
 
+    const handleStructuredPoll = (data: any) => {
+      if (data && (data.chatId === chat.id || data.conversationId === chat.id) && data.poll) {
+        const targetMsgId = data.messageId || data.poll.messageId;
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === targetMsgId
+              ? { ...m, poll: data.poll, content: JSON.stringify({ mediaType: "POLL", ...data.poll }) }
+              : m
+          )
+        );
+        setViewingPoll((vp: any) => (vp && (vp.id === data.poll.id || vp.pollId === data.poll.id) ? data.poll : vp));
+      }
+    };
+
+    const handleStructuredPollDeleted = (data: any) => {
+      if (data && (data.chatId === chat.id || data.conversationId === chat.id)) {
+        const msgId = data.messageId;
+        if (msgId) {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === msgId ? { ...m, isDeleted: true, content: "This message was deleted" } : m))
+          );
+        }
+      }
+    };
+
+    const handleLocationStartOrUpdate = (data: any) => {
+      if (!data || (data.chatId !== chat.id && data.conversationId !== chat.id)) return;
+      if (data.session) {
+        setActiveLiveSessions((prev) => {
+          const sid = data.session.id || data.session.sessionId;
+          const idx = prev.findIndex((s) => (s.id || s.sessionId) === sid);
+          if (idx === -1) return [data.session, ...prev];
+          const copy = [...prev];
+          copy[idx] = data.session;
+          return copy;
+        });
+      }
+    };
+
+    const handleLocationStopOrExpired = (data: any) => {
+      if (!data || (data.chatId !== chat.id && data.conversationId !== chat.id)) return;
+      const sid = data.sessionId || data.session?.id;
+      const msgId = data.messageId || data.session?.messageId;
+      if (sid) {
+        setActiveLiveSessions((prev) => prev.filter((s) => (s.id || s.sessionId) !== sid));
+        if (myLiveShareRef.current?.sessionId === sid) {
+          stopBrowserGeoWatch();
+        }
+      }
+      if (msgId) {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === msgId ? { ...m, isLiveEnded: true } : m))
+        );
+      }
+    };
+
     socket.on("receive_encrypted_message", handleEncryptedMessage);
     socket.on("new_message", handleNewMessage);
     socket.on("message_sent", handleMessageSent);
@@ -1550,6 +1967,15 @@ export default function ChatWindow({
     socket.on("reaction_added", handleReactionAdded);
     socket.on("reaction_removed", handleReactionRemoved);
     socket.on("poll_updated", handlePollUpdated);
+    socket.on("poll:vote:update", handleStructuredPoll);
+    socket.on("poll:results", handleStructuredPoll);
+    socket.on("poll:option:add", handleStructuredPoll);
+    socket.on("poll:close", handleStructuredPoll);
+    socket.on("poll:delete", handleStructuredPollDeleted);
+    socket.on("location:start", handleLocationStartOrUpdate);
+    socket.on("location:update", handleLocationStartOrUpdate);
+    socket.on("location:stop", handleLocationStopOrExpired);
+    socket.on("location:expired", handleLocationStopOrExpired);
     socket.on("view_once_opened", handleViewOnceOpened);
 
     return () => {
@@ -1565,9 +1991,201 @@ export default function ChatWindow({
       socket.off("reaction_added", handleReactionAdded);
       socket.off("reaction_removed", handleReactionRemoved);
       socket.off("poll_updated", handlePollUpdated);
+      socket.off("poll:vote:update", handleStructuredPoll);
+      socket.off("poll:results", handleStructuredPoll);
+      socket.off("poll:option:add", handleStructuredPoll);
+      socket.off("poll:close", handleStructuredPoll);
+      socket.off("poll:delete", handleStructuredPollDeleted);
+      socket.off("location:start", handleLocationStartOrUpdate);
+      socket.off("location:update", handleLocationStartOrUpdate);
+      socket.off("location:stop", handleLocationStopOrExpired);
+      socket.off("location:expired", handleLocationStopOrExpired);
       socket.off("view_once_opened", handleViewOnceOpened);
     };
   }, [socket, chat, user]);
+
+  const stopBrowserGeoWatch = useCallback(() => {
+    if (watchPositionIdRef.current !== null && typeof navigator !== "undefined" && navigator.geolocation) {
+      navigator.geolocation.clearWatch(watchPositionIdRef.current);
+      watchPositionIdRef.current = null;
+    }
+    myLiveShareRef.current = null;
+  }, []);
+
+  const startBrowserGeoWatch = useCallback(
+    (sessionId: string, expiresAtIso: string) => {
+      if (typeof navigator === "undefined" || !navigator.geolocation) return;
+      stopBrowserGeoWatch();
+      const expiresAtMs = new Date(expiresAtIso).getTime();
+      myLiveShareRef.current = { sessionId, expiresAtMs };
+
+      const watchId = navigator.geolocation.watchPosition(
+        async (pos) => {
+          const active = myLiveShareRef.current;
+          if (!active || active.sessionId !== sessionId) return;
+          if (Date.now() >= active.expiresAtMs) {
+            stopBrowserGeoWatch();
+            return;
+          }
+          const now = Date.now();
+          if (
+            active.lastSentLat !== undefined &&
+            active.lastSentLng !== undefined &&
+            active.lastSentMs !== undefined
+          ) {
+            const dLat = Math.abs(pos.coords.latitude - active.lastSentLat) * 111000;
+            const dLng = Math.abs(pos.coords.longitude - active.lastSentLng) * 111000;
+            if (Math.hypot(dLat, dLng) < 5 && now - active.lastSentMs < 12000) {
+              return;
+            }
+          }
+          active.lastSentLat = pos.coords.latitude;
+          active.lastSentLng = pos.coords.longitude;
+          active.lastSentMs = now;
+
+          const payload = {
+            sessionId,
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude,
+            accuracy: pos.coords.accuracy,
+            speed: pos.coords.speed,
+            heading: pos.coords.heading,
+            timestamp: new Date(now).toISOString(),
+          };
+          if (socket && socket.connected) {
+            socket.emit("location:update", payload);
+          } else if (token) {
+            try {
+              const res = await fetch(`${API_URL}/location/live/${sessionId}/update`, {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify(payload),
+              });
+              if (res.status === 410) {
+                stopBrowserGeoWatch();
+              }
+            } catch {}
+          }
+        },
+        () => {},
+        { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+      );
+      watchPositionIdRef.current = watchId;
+    },
+    [socket, token, stopBrowserGeoWatch]
+  );
+
+  const handleStopLiveSharing = useCallback(
+    async (sessionId?: string, messageId?: string) => {
+      if (myLiveShareRef.current && (!sessionId || myLiveShareRef.current.sessionId === sessionId)) {
+        stopBrowserGeoWatch();
+      }
+      if (socket && socket.connected) {
+        socket.emit("location:stop", { sessionId, messageId });
+      } else if (token) {
+        await fetch(`${API_URL}/location/live/stop`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ sessionId, messageId }),
+        });
+      }
+      if (sessionId) {
+        setActiveLiveSessions((prev) => prev.filter((s) => (s.id || s.sessionId) !== sessionId));
+      }
+      if (messageId) {
+        setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, isLiveEnded: true } : m)));
+      }
+    },
+    [socket, token, stopBrowserGeoWatch]
+  );
+
+  const handleRespondLocationRequest = useCallback(
+    async (
+      requestId: string,
+      action: "ACCEPT_CURRENT" | "ACCEPT_LIVE" | "DECLINE",
+      durationMinutes = 15
+    ) => {
+      if (!token) return;
+      let coords: {
+        latitude?: number;
+        longitude?: number;
+        accuracy?: number;
+        speed?: number | null;
+        heading?: number | null;
+      } = {};
+      if (action === "ACCEPT_CURRENT" || action === "ACCEPT_LIVE") {
+        if (typeof navigator === "undefined" || !navigator.geolocation) {
+          toast("Geolocation is not supported in this browser.", "error");
+          return;
+        }
+        try {
+          const pos = await new Promise<GeolocationPosition>((resolve, reject) =>
+            navigator.geolocation.getCurrentPosition(resolve, reject, {
+              enableHighAccuracy: true,
+              timeout: 15000,
+            })
+          );
+          coords = {
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude,
+            accuracy: pos.coords.accuracy,
+            speed: pos.coords.speed,
+            heading: pos.coords.heading,
+          };
+        } catch (err: any) {
+          toast(err?.message || "Location permission required to respond.", "error");
+          return;
+        }
+      }
+
+      const res = await fetch(`${API_URL}/location/request/${requestId}/respond`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ action, durationMinutes, ...coords }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast(data.message || "Failed to respond to location request", "error");
+        return;
+      }
+      if (data.message) {
+        setMessages((prev) => (prev.some((m) => m.id === data.message.id) ? prev : [...prev, data.message]));
+      }
+      if (action === "ACCEPT_LIVE" && data.session) {
+        setActiveLiveSessions((prev) => [data.session, ...prev.filter((s) => s.id !== data.session.id)]);
+        startBrowserGeoWatch(data.session.id, data.session.expiresAt);
+      }
+    },
+    [token, toast, startBrowserGeoWatch]
+  );
+
+  // Sync active live locations for chat on open & clean up geolocation watch on chat switch/unmount
+  useEffect(() => {
+    if (!chat?.id || !token) return;
+    fetch(`${API_URL}/location/chat/${chat.id}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.sessions && Array.isArray(data.sessions)) {
+          setActiveLiveSessions(data.sessions);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      stopBrowserGeoWatch();
+    };
+  }, [chat?.id, token, stopBrowserGeoWatch]);
 
   const toggleReaction = (messageId: string, emoji: string) => {
     if (!socket || !chat) return;
@@ -2975,9 +3593,42 @@ export default function ChatWindow({
                     ) : msg.mediaType === "CALL_LOG" ? (
                       <CallLogMessage msg={msg} isMe={isMe} />
                     ) : msg.mediaType === "POLL" || (typeof msg.content === "string" && (msg.content.includes('"question":') || msg.content.includes('"mediaType":"POLL"'))) ? (
-                      <PollMessage msg={msg} isMe={isMe} socket={socket} user={user} />
+                      <PollMessage
+                        msg={msg}
+                        isMe={isMe}
+                        socket={socket}
+                        user={user}
+                        token={token}
+                        onPollUpdated={(updatedPoll, messageId) => {
+                          setMessages((prev) =>
+                            prev.map((m) =>
+                              m.id === messageId
+                                ? { ...m, poll: updatedPoll, content: JSON.stringify({ mediaType: "POLL", ...updatedPoll }) }
+                                : m
+                            )
+                          );
+                          setViewingPoll((vp: any) =>
+                            vp && (vp.id === updatedPoll.id || vp.pollId === updatedPoll.id) ? updatedPoll : vp
+                          );
+                        }}
+                        onOpenViewVotes={(p) => setViewingPoll(p)}
+                      />
+                    ) : msg.mediaType === "LOCATION_REQUEST" ? (
+                      <LocationRequestMessage
+                        msg={msg}
+                        isMe={isMe}
+                        onRespond={handleRespondLocationRequest}
+                      />
                     ) : msg.mediaType === "LOCATION" || (typeof msg.content === "string" && (msg.content.includes('"latitude":') || msg.content.includes('"mediaType":"LOCATION"'))) ? (
-                      <LocationMessage msg={msg} isMe={isMe} />
+                      <LocationMessage
+                        msg={msg}
+                        isMe={isMe}
+                        activeLiveSessions={activeLiveSessions}
+                        onOpenInteractiveMap={(opts) =>
+                          setMapModalState({ open: true, ...opts })
+                        }
+                        onStopSharing={handleStopLiveSharing}
+                      />
                     ) : msg.isViewOnce ? (
                       /* WhatsApp View-Once Pill */
                       <div
@@ -3501,13 +4152,13 @@ export default function ChatWindow({
 
                     {/* Right-side Icons inside cylinder */}
                     {!isRecording && (
-                      <div className="flex items-center gap-0.5 sm:gap-1 pr-0.5 sm:pr-1 shrink-0 overflow-x-auto no-scrollbar max-w-[50%] sm:max-w-none">
+                      <div className="relative flex items-center gap-0.5 sm:gap-1 pr-0.5 sm:pr-1 shrink-0 max-w-[50%] sm:max-w-none">
                         <button
                           type="button"
                           disabled={isUploadingFile}
-                          onClick={() => fileInputRef.current?.click()}
+                          onClick={() => setShowAttachMenu((v) => !v)}
                           className="flex h-8 w-8 sm:h-10 sm:w-10 items-center justify-center rounded-full text-[var(--theme-text-secondary)] hover:text-[var(--theme-text-primary)] hover:bg-[var(--theme-bg-sidebar-item-hover)] transition-all duration-200 cursor-pointer disabled:opacity-50"
-                          title="Attach File"
+                          title="Attach File, Location, or Poll"
                         >
                           {isUploadingFile ? (
                             <Loader2 className="h-5 w-5 animate-spin text-[var(--theme-accent)]" />
@@ -3515,6 +4166,44 @@ export default function ChatWindow({
                             <Paperclip className="h-5 w-5 -rotate-45" />
                           )}
                         </button>
+
+                        {showAttachMenu && (
+                          <div className="absolute bottom-12 right-0 z-40 w-48 rounded-2xl bg-[var(--theme-bg-sidebar)] border border-[var(--theme-border-color)] shadow-2xl p-1.5 space-y-0.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowAttachMenu(false);
+                                fileInputRef.current?.click();
+                              }}
+                              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[var(--theme-text-primary)] hover:bg-[var(--theme-bg-sidebar-item-hover)] cursor-pointer"
+                            >
+                              <ImageIcon className="w-4 h-4 text-violet-400" />
+                              <span>Photo / Video / File</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowAttachMenu(false);
+                                setShowLocationModal(true);
+                              }}
+                              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[var(--theme-text-primary)] hover:bg-[var(--theme-bg-sidebar-item-hover)] cursor-pointer"
+                            >
+                              <MapPin className="w-4 h-4 text-emerald-400" />
+                              <span>Location &amp; Live Share</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowAttachMenu(false);
+                                setShowPollModal(true);
+                              }}
+                              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[var(--theme-text-primary)] hover:bg-[var(--theme-bg-sidebar-item-hover)] cursor-pointer"
+                            >
+                              <BarChart3 className="w-4 h-4 text-sky-400" />
+                              <span>Create Poll</span>
+                            </button>
+                          </div>
+                        )}
                         
                         <button
                           type="button"
@@ -4185,6 +4874,151 @@ export default function ChatWindow({
           </div>
         </div>
       )}
+
+      {/* Location Share Modal */}
+      <LocationShareModal
+        open={showLocationModal}
+        onClose={() => setShowLocationModal(false)}
+        onSendCurrent={async (coords) => {
+          if (!chat || !token) return;
+          const res = await fetch(`${API_URL}/location/current`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ chatId: chat.id, ...coords }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.message || "Failed to send location");
+          if (data.message) {
+            setMessages((prev) => (prev.some((m) => m.id === data.message.id) ? prev : [...prev, data.message]));
+          }
+        }}
+        onStartLive={async (params) => {
+          if (!chat || !token) return;
+          const res = await fetch(`${API_URL}/location/live/start`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ chatId: chat.id, ...params }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.message || "Failed to start live location");
+          if (data.message) {
+            setMessages((prev) => (prev.some((m) => m.id === data.message.id) ? prev : [...prev, data.message]));
+          }
+          if (data.session) {
+            setActiveLiveSessions((prev) => [data.session, ...prev.filter((s) => s.id !== data.session.id)]);
+            startBrowserGeoWatch(data.session.id, data.session.expiresAt);
+          }
+        }}
+        onRequestLocation={async (note) => {
+          if (!chat || !token) return;
+          const res = await fetch(`${API_URL}/location/request`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ chatId: chat.id, note }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.message || "Failed to request location");
+          if (data.message) {
+            setMessages((prev) => (prev.some((m) => m.id === data.message.id) ? prev : [...prev, data.message]));
+          }
+        }}
+      />
+
+      {/* Interactive Live Map Modal */}
+      <LiveLocationMapModal
+        open={mapModalState.open}
+        onClose={() => setMapModalState((s) => ({ ...s, open: false }))}
+        chatName={chat?.name || chat?.participants?.find((p) => p.user.id !== user?.id)?.user.username || "Chat"}
+        isLiveMode={mapModalState.isLiveMode}
+        initialLat={mapModalState.lat}
+        initialLng={mapModalState.lng}
+        initialTitle={mapModalState.title}
+        focusSessionId={mapModalState.focusSessionId}
+        sessions={activeLiveSessions}
+        currentUserId={user?.id || ""}
+        onStopSharing={handleStopLiveSharing}
+      />
+
+      {/* Create Poll Modal */}
+      <CreatePollModal
+        open={showPollModal}
+        onClose={() => setShowPollModal(false)}
+        onCreatePoll={async (payload) => {
+          if (!chat || !token) return;
+          const res = await fetch(`${API_URL}/polls`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ chatId: chat.id, ...payload }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.message || "Failed to create poll");
+          if (data.message) {
+            setMessages((prev) => (prev.some((m) => m.id === data.message.id) ? prev : [...prev, data.message]));
+          }
+        }}
+      />
+
+      {/* View Poll Votes & Management Modal */}
+      <ViewPollVotesModal
+        open={Boolean(viewingPoll)}
+        onClose={() => setViewingPoll(null)}
+        poll={viewingPoll}
+        currentUserId={user?.id || ""}
+        onEditQuestion={async (pollId, question) => {
+          if (!token) return;
+          const res = await fetch(`${API_URL}/polls/${pollId}/question`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ question }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.message || "Failed to edit question");
+          if (data.poll) {
+            setViewingPoll(data.poll);
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === data.poll.messageId
+                  ? { ...m, poll: data.poll, content: JSON.stringify({ mediaType: "POLL", ...data.poll }) }
+                  : m
+              )
+            );
+          }
+        }}
+        onClosePoll={async (pollId) => {
+          if (!token) return;
+          const res = await fetch(`${API_URL}/polls/${pollId}/close`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.message || "Failed to close poll");
+          if (data.poll) {
+            setViewingPoll(data.poll);
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === data.poll.messageId
+                  ? { ...m, poll: data.poll, content: JSON.stringify({ mediaType: "POLL", ...data.poll }) }
+                  : m
+              )
+            );
+          }
+        }}
+        onDeletePoll={async (pollId, scope) => {
+          if (!token) return;
+          const res = await fetch(`${API_URL}/polls/${pollId}?scope=${scope}`, {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (res.ok && viewingPoll?.messageId) {
+            const targetMsgId = viewingPoll.messageId;
+            setMessages((prev) =>
+              scope === "ME"
+                ? prev.filter((m) => m.id !== targetMsgId)
+                : prev.map((m) => (m.id === targetMsgId ? { ...m, isDeleted: true, content: "This message was deleted" } : m))
+            );
+          }
+        }}
+      />
     </div>
   );
 }

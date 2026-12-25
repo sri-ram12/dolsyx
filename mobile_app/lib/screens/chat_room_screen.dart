@@ -37,6 +37,9 @@ import 'call_screen.dart';
 import 'wallpaper_settings_screen.dart';
 import 'group_settings_screen.dart';
 import 'whatsapp_media_picker_screen.dart';
+import '../services/live_location_service.dart';
+import 'location_picker_sheet.dart';
+import 'create_poll_sheet.dart';
 import 'package:flutter/gestures.dart';
 import 'verify_safety_number_screen.dart';
 import '../utils/e2ee/crypto_service.dart';
@@ -1143,6 +1146,9 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
     
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
 
+    LiveLocationService.instance.init();
+    LiveLocationService.instance.fetchChatActiveLocations(widget.conversationId);
+
     // Serverless live-sync polling: refresh messages, typing & delivery/read ticks every 2.5s when Socket.IO is disconnected
     _serverlessPollTimer = Timer.periodic(const Duration(milliseconds: 2500), (_) {
       if (!mounted || !_isAppInForeground) return;
@@ -1221,9 +1227,19 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
     socket?.on('group_updated', _onGroupUpdatedHandler!);
     socket?.on('view_once_opened', _onViewOnceOpenedHandler!);
     socket?.on('live_location_updated', _onLiveLocationUpdatedHandler!);
+    socket?.on('location:update', _onLiveLocationUpdatedHandler!);
+    socket?.on('location:stop', _onLocationSessionEndedHandler);
+    socket?.on('location:expired', _onLocationSessionEndedHandler);
+    socket?.on('location:request:accepted', _onPollOrLocSyncHandler);
+    socket?.on('location:request:rejected', _onPollOrLocSyncHandler);
     socket?.on('message_pinned', _onMessagePinnedHandler!);
     socket?.on('message_unpinned', _onMessageUnpinnedHandler!);
     socket?.on('poll_updated', _onPollUpdatedHandler!);
+    socket?.on('poll:vote:update', _onStructuredPollUpdated);
+    socket?.on('poll:results', _onStructuredPollUpdated);
+    socket?.on('poll:option:add', _onStructuredPollUpdated);
+    socket?.on('poll:close', _onStructuredPollUpdated);
+    socket?.on('poll:delete', _onStructuredPollDeleted);
     socket?.on('message_sent', _onMessageSentHandler!);
 
     // Phase 22: Listen for server-side disappearing message expiry
@@ -1316,10 +1332,22 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
     socket?.off('disappearing_timer_updated');
     if (_onGroupUpdatedHandler != null) socket?.off('group_updated', _onGroupUpdatedHandler!);
     if (_onViewOnceOpenedHandler != null) socket?.off('view_once_opened', _onViewOnceOpenedHandler!);
-    if (_onLiveLocationUpdatedHandler != null) socket?.off('live_location_updated', _onLiveLocationUpdatedHandler!);
+    if (_onLiveLocationUpdatedHandler != null) {
+      socket?.off('live_location_updated', _onLiveLocationUpdatedHandler!);
+      socket?.off('location:update', _onLiveLocationUpdatedHandler!);
+    }
+    socket?.off('location:stop', _onLocationSessionEndedHandler);
+    socket?.off('location:expired', _onLocationSessionEndedHandler);
+    socket?.off('location:request:accepted', _onPollOrLocSyncHandler);
+    socket?.off('location:request:rejected', _onPollOrLocSyncHandler);
     if (_onMessagePinnedHandler != null) socket?.off('message_pinned', _onMessagePinnedHandler!);
     if (_onMessageUnpinnedHandler != null) socket?.off('message_unpinned', _onMessageUnpinnedHandler!);
     if (_onPollUpdatedHandler != null) socket?.off('poll_updated', _onPollUpdatedHandler!);
+    socket?.off('poll:vote:update', _onStructuredPollUpdated);
+    socket?.off('poll:results', _onStructuredPollUpdated);
+    socket?.off('poll:option:add', _onStructuredPollUpdated);
+    socket?.off('poll:close', _onStructuredPollUpdated);
+    socket?.off('poll:delete', _onStructuredPollDeleted);
     if (_onMessageSentHandler != null) socket?.off('message_sent', _onMessageSentHandler!);
 
     auth?.socketService.leaveConversation(widget.conversationId);
@@ -3835,232 +3863,90 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
     );
   }
 
-  void _showPollCreationModal() {
-    final questionCtrl = TextEditingController();
-    final option1Ctrl = TextEditingController();
-    final option2Ctrl = TextEditingController();
-    final option3Ctrl = TextEditingController();
+  void _onLocationSessionEndedHandler(dynamic data) {
+    if (!mounted || data is! Map) return;
+    if ((data['chatId'] ?? data['conversationId']) != widget.conversationId) return;
+    final msgId = data['messageId']?.toString();
+    setState(() {
+      if (msgId != null) {
+        final idx = _messages.indexWhere((m) => m.id == msgId);
+        if (idx != -1) {
+          _messages[idx] = _messages[idx].copyWith(isLiveEnded: true);
+        }
+      }
+    });
+  }
 
-    showModalBottomSheet(
+  void _onPollOrLocSyncHandler(dynamic data) {
+    if (!mounted || data is! Map) return;
+    if ((data['chatId'] ?? data['conversationId']) == widget.conversationId) {
+      _fetchMessages(silent: true);
+    }
+  }
+
+  void _onStructuredPollUpdated(dynamic data) {
+    if (!mounted || data is! Map) return;
+    if ((data['chatId'] ?? data['conversationId']) != widget.conversationId) return;
+    final poll = data['poll'];
+    final msgId = (data['messageId'] ?? (poll is Map ? poll['messageId'] : null))?.toString();
+    if (msgId != null && poll is Map) {
+      setState(() {
+        final idx = _messages.indexWhere((m) => m.id == msgId);
+        if (idx != -1) {
+          _messages[idx] = _messages[idx].copyWith(
+            content: jsonEncode({'mediaType': 'POLL', ...poll}),
+          );
+        }
+      });
+    } else {
+      _fetchMessages(silent: true);
+    }
+  }
+
+  void _onStructuredPollDeleted(dynamic data) {
+    if (!mounted || data is! Map) return;
+    if ((data['chatId'] ?? data['conversationId']) != widget.conversationId) return;
+    final msgId = data['messageId']?.toString();
+    if (msgId != null) {
+      setState(() {
+        final idx = _messages.indexWhere((m) => m.id == msgId);
+        if (idx != -1) {
+          _messages[idx] = _messages[idx].copyWith(
+            isDeleted: true,
+            content: 'This message was deleted',
+          );
+        }
+      });
+    }
+  }
+
+  void _showPollCreationModal() {
+    showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: AppTheme.surfaceColor,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
-          top: 20, left: 20, right: 20,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Create a Poll', style: TextStyle(color: AppTheme.textPrimary, fontSize: 18, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 14),
-            TextField(
-              controller: questionCtrl,
-              style: TextStyle(color: AppTheme.textPrimary),
-              decoration: InputDecoration(
-                labelText: 'Ask a question…',
-                labelStyle: TextStyle(color: AppTheme.textSecondary),
-                enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: AppTheme.primaryColor)),
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: option1Ctrl,
-              style: TextStyle(color: AppTheme.textPrimary),
-              decoration: InputDecoration(
-                labelText: 'Option 1',
-                labelStyle: TextStyle(color: AppTheme.textSecondary),
-              ),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: option2Ctrl,
-              style: TextStyle(color: AppTheme.textPrimary),
-              decoration: InputDecoration(
-                labelText: 'Option 2',
-                labelStyle: TextStyle(color: AppTheme.textSecondary),
-              ),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: option3Ctrl,
-              style: TextStyle(color: AppTheme.textPrimary),
-              decoration: InputDecoration(
-                labelText: 'Option 3 (optional)',
-                labelStyle: TextStyle(color: AppTheme.textSecondary),
-              ),
-            ),
-            const SizedBox(height: 20),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.primaryColor,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-                ),
-                onPressed: () {
-                  final q = questionCtrl.text.trim();
-                  final o1 = option1Ctrl.text.trim();
-                  final o2 = option2Ctrl.text.trim();
-                  final o3 = option3Ctrl.text.trim();
-
-                  if (q.isNotEmpty && o1.isNotEmpty && o2.isNotEmpty) {
-                    Navigator.pop(ctx);
-                    final List<Map<String, dynamic>> opts = [
-                      {'id': 0, 'text': o1, 'votes': []},
-                      {'id': 1, 'text': o2, 'votes': []},
-                    ];
-                    if (o3.isNotEmpty) {
-                      opts.add({'id': 2, 'text': o3, 'votes': []});
-                    }
-                    final pollPayload = jsonEncode({
-                      'mediaType': 'POLL',
-                      'question': q,
-                      'options': opts,
-                      'allowMultiple': false,
-                    });
-                    final authProvider = Provider.of<AuthProvider>(context, listen: false);
-                    final isDirectMessage = widget.remoteUser != null;
-                    final remoteEmail = widget.remoteUser?['email'] as String?;
-
-                    authProvider.socketService.sendMessage(
-                      widget.conversationId,
-                      pollPayload,
-                      mediaType: 'POLL',
-                    );
-                  }
-                },
-                child: const Text('Create Poll', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+      backgroundColor: Colors.transparent,
+      builder: (_) => CreatePollSheet(chatId: widget.conversationId),
+    ).then((created) {
+      if (created == true && mounted) {
+        _fetchMessages(silent: true);
+      }
+    });
   }
 
   void _showLocationOptions() {
-    showModalBottomSheet(
+    showModalBottomSheet<bool>(
       context: context,
-      backgroundColor: AppTheme.surfaceColor,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ListTile(
-              leading: const CircleAvatar(
-                radius: 20,
-                backgroundColor: Color(0xFF09AF79),
-                child: Icon(Icons.my_location, color: Colors.white, size: 22),
-              ),
-              title: Text('Share live location', style: TextStyle(color: AppTheme.textPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
-              subtitle: Text('Real-time location updates with timer', style: TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
-              onTap: () {
-                Navigator.pop(ctx);
-                _showLiveLocationTimerPicker();
-              },
-            ),
-            const Divider(),
-            Padding(
-              padding: const EdgeInsets.only(left: 16, top: 4, bottom: 4),
-              child: Text('Nearby places', style: TextStyle(color: AppTheme.textSecondary, fontSize: 12, fontWeight: FontWeight.w600)),
-            ),
-            ListTile(
-              leading: const CircleAvatar(
-                radius: 20,
-                backgroundColor: Colors.teal,
-                child: Icon(Icons.location_on, color: Colors.white, size: 22),
-              ),
-              title: Text('Send your current location', style: TextStyle(color: AppTheme.textPrimary, fontWeight: FontWeight.w600, fontSize: 15)),
-              subtitle: Text('Accurate to 15 meters', style: TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
-              onTap: () {
-                Navigator.pop(ctx);
-                _sendCurrentLocation();
-              },
-            ),
-          ],
-        ),
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => LocationPickerSheet(
+        chatId: widget.conversationId,
+        targetUserId: widget.remoteUser?['id']?.toString(),
       ),
-    );
-  }
-
-  void _sendCurrentLocation() async {
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final locJson = jsonEncode({
-      'mediaType': 'LOCATION',
-      'latitude': 12.9716,
-      'longitude': 77.5946,
-      'locationTitle': 'Current Location',
-      'isLiveLocation': false,
+    ).then((sent) {
+      if (sent == true && mounted) {
+        _fetchMessages(silent: true);
+      }
     });
-
-    authProvider.socketService.sendMessage(
-      widget.conversationId,
-      locJson,
-      mediaType: 'LOCATION',
-    );
-  }
-
-  void _showLiveLocationTimerPicker() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: AppTheme.surfaceColor,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text('Share Live Location', style: TextStyle(color: AppTheme.textPrimary, fontSize: 18, fontWeight: FontWeight.bold)),
-            ),
-            ListTile(
-              title: Text('15 Minutes', style: TextStyle(color: AppTheme.textPrimary)),
-              onTap: () {
-                Navigator.pop(ctx);
-                _sendLiveLocation(15);
-              },
-            ),
-            ListTile(
-              title: Text('1 Hour', style: TextStyle(color: AppTheme.textPrimary)),
-              onTap: () {
-                Navigator.pop(ctx);
-                _sendLiveLocation(60);
-              },
-            ),
-            ListTile(
-              title: Text('8 Hours', style: TextStyle(color: AppTheme.textPrimary)),
-              onTap: () {
-                Navigator.pop(ctx);
-                _sendLiveLocation(480);
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _sendLiveLocation(int minutes) async {
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final expiresAt = DateTime.now().add(Duration(minutes: minutes)).toIso8601String();
-
-    authProvider.socketService.sendMessage(
-      widget.conversationId,
-      'Live Location',
-      mediaType: 'LOCATION',
-      latitude: 12.9716,
-      longitude: 77.5946,
-      locationTitle: 'Live Location ($minutes mins)',
-      isLiveLocation: true,
-      liveExpiresAt: expiresAt,
-    );
   }
 
   void _showEmojiPicker() {

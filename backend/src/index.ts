@@ -27,6 +27,8 @@ import backupRoutes from "./routes/backup.routes.js";
 import aiRoutes from "./routes/ai.routes.js";
 import deviceRoutes from "./routes/device.routes.js";
 import appRoutes from "./routes/app.routes.js";
+import locationRoutes from "./routes/location.routes.js";
+import pollRoutes from "./routes/poll.routes.js";
 import { initChatSocket, isRedisAdapterActive } from "./sockets/chat.socket.js";
 import { initCronJobs } from "./utils/cron.jobs.js";
 import { initFirebase } from "./config/firebase.config.js";
@@ -167,6 +169,8 @@ app.use("/api/ai", aiRoutes);
 app.use("/api/devices", deviceRoutes);
 app.use("/api/app", appRoutes);
 app.use("/api/api/app", appRoutes); // Fallback alias for legacy clients with baseUrl concatenation
+app.use("/api/location", locationRoutes);
+app.use("/api/polls", pollRoutes);
 // ── Initialize Background Jobs & SDKs ──────────────────────────────────────────
 initFirebase();
 // Note: initCronJobs is called after io is initialized (see below).

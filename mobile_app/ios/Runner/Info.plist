@@ -148,5 +148,15 @@
 	<string>This app requires camera access to take photos for messages.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>This app requires gallery access to send photos in messages.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>DOLSYX uses your location to share your current or live location in chats.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>DOLSYX needs background location access to keep updating your live location while sharing is active.</string>
+	<key>NSLocationAlwaysUsageDescription</key>
+	<string>DOLSYX uses background location access to continue sharing your live location.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+	</array>
 </dict>
 </plist>

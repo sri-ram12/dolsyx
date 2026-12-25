@@ -80,6 +80,14 @@ model User {
   aiMemories       AIMemory[]
   aiUsages         AIUsage[]
 
+  // Live Location & Interactive Poll Relations
+  locationSharings         LocationSharing[]
+  locationRequestsSent     LocationRequest[] @relation("LocationRequester")
+  locationRequestsReceived LocationRequest[] @relation("LocationRequestTarget")
+  pollsCreated             Poll[]
+  pollOptionsAdded         PollOption[]
+  pollVotes                PollVote[]
+
   @@index([isOnline])
   @@index([lastSeen])
 }
@@ -191,6 +199,9 @@ model Conversation {
   tasks             Task[]
   pinnedMessages    PinnedMessage[]
   scheduledMessages ScheduledMessage[]
+  locationSharings  LocationSharing[]
+  locationRequests  LocationRequest[]
+  polls             Poll[]
 
   @@index([updatedAt])
 }
@@ -254,6 +265,9 @@ model Message {
   starredBy       StarredMessage[]
   reactions       MessageReaction[]
   pinnedMessages  PinnedMessage[]
+  locationSharing LocationSharing?
+  locationRequest LocationRequest?
+  poll            Poll?
 
   @@index([conversationId, createdAt])
   @@index([conversationId, senderId])
@@ -592,5 +606,139 @@ model AIUsage {
   createdAt     DateTime @default(now())
 
   user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ─── Live Location Sharing & Interactive Polls ────────────────────────────────
+
+model LocationSharing {
+  id            String           @id @default(uuid())
+  userId        String
+  chatId        String
+  messageId     String?          @unique
+  caption       String?
+  startedAt     DateTime         @default(now())
+  expiresAt     DateTime
+  stoppedAt     DateTime?
+  status        String           @default("ACTIVE") // ACTIVE, STOPPED, EXPIRED
+  lastLatitude  Float?
+  lastLongitude Float?
+  lastAccuracy  Float?
+  lastSpeed     Float?
+  lastHeading   Float?
+  lastUpdatedAt DateTime?
+  privacyMode   String           @default("CHAT_PARTICIPANTS")
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  user          User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chat          Conversation     @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  message       Message?         @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  updates       LocationUpdate[]
+
+  @@index([chatId, status, expiresAt])
+  @@index([userId, status])
+  @@index([expiresAt])
+}
+
+model LocationUpdate {
+  id        String          @id @default(uuid())
+  sessionId String
+  latitude  Float
+  longitude Float
+  accuracy  Float?
+  speed     Float?
+  heading   Float?
+  timestamp DateTime        @default(now())
+
+  session   LocationSharing @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, timestamp])
+}
+
+model LocationRequest {
+  id           String       @id @default(uuid())
+  chatId       String
+  requesterId  String
+  targetUserId String?
+  messageId    String?      @unique
+  note         String?
+  status       String       @default("PENDING") // PENDING, ACCEPTED, REJECTED, EXPIRED
+  respondedAt  DateTime?
+  responseType String?      // CURRENT, LIVE
+  sessionId    String?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  chat         Conversation @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  requester    User         @relation("LocationRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  targetUser   User?        @relation("LocationRequestTarget", fields: [targetUserId], references: [id], onDelete: SetNull)
+  message      Message?     @relation(fields: [messageId], references: [id], onDelete: SetNull)
+
+  @@index([chatId, status])
+  @@index([requesterId])
+  @@index([targetUserId])
+}
+
+model Poll {
+  id                   String       @id @default(uuid())
+  chatId               String
+  creatorId            String
+  messageId            String?      @unique
+  question             String
+  allowMultipleAnswers Boolean      @default(false)
+  hideVoterIdentities  Boolean      @default(false)
+  allowAddingOptions   Boolean      @default(false)
+  expiresAt            DateTime?
+  closedAt             DateTime?
+  status               String       @default("OPEN") // OPEN, CLOSED, EXPIRED, DELETED
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+
+  chat                 Conversation @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  creator              User         @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  message              Message?     @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  options              PollOption[]
+  votes                PollVote[]
+
+  @@index([chatId, status])
+  @@index([creatorId])
+  @@index([expiresAt])
+}
+
+model PollOption {
+  id         String     @id @default(uuid())
+  pollId     String
+  optionText String
+  position   Int
+  addedBy    String?
+  createdAt  DateTime   @default(now())
+
+  poll       Poll       @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  adder      User?      @relation(fields: [addedBy], references: [id], onDelete: SetNull)
+  votes      PollVote[]
+
+  @@index([pollId, position])
+}
+
+model PollVote {
+  id        String     @id @default(uuid())
+  pollId    String
+  optionId  String
+  userId    String
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  poll      Poll       @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  option    PollOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([pollId, optionId, userId])
+  @@index([pollId, userId])
+}
+
+model UserAppearancePreference {
+  userId      String @id
+  preferences String
+  updatedAt   BigInt
 }
 

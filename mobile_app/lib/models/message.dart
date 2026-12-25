@@ -110,17 +110,42 @@ class Message {
           thumbnail = decoded['thumbnail'] ?? thumbnail;
         } else if (decoded['mediaType'] == 'LOCATION' || decoded['latitude'] != null || json['mediaType'] == 'LOCATION') {
           mediaType = 'LOCATION';
-          latitude = (decoded['latitude'] as num?)?.toDouble() ?? 12.9716;
-          longitude = (decoded['longitude'] as num?)?.toDouble() ?? 77.5946;
-          locationTitle = decoded['locationTitle'] ?? 'Current Location';
-          isLiveLocation = decoded['isLiveLocation'] ?? false;
-          contentStr = '';
+          latitude = (decoded['latitude'] as num?)?.toDouble() ?? latitude;
+          longitude = (decoded['longitude'] as num?)?.toDouble() ?? longitude;
+          locationTitle = decoded['locationTitle'] ?? decoded['caption'] ?? locationTitle ?? 'Shared Location';
+          isLiveLocation = decoded['isLiveLocation'] ?? isLiveLocation;
+          contentStr = decoded['locationTitle']?.toString() ?? decoded['caption']?.toString() ?? '';
+        } else if (decoded['mediaType'] == 'LOCATION_REQUEST' || json['mediaType'] == 'LOCATION_REQUEST') {
+          mediaType = 'LOCATION_REQUEST';
+          contentStr = jsonEncode(decoded);
         }
       } catch (_) {}
     } else if (json['mediaType'] == 'POLL') {
       mediaType = 'POLL';
     } else if (json['mediaType'] == 'LOCATION') {
       mediaType = 'LOCATION';
+    } else if (json['mediaType'] == 'LOCATION_REQUEST') {
+      mediaType = 'LOCATION_REQUEST';
+    }
+
+    // Reconcile server authoritative LocationSharing status if attached
+    bool isLiveEnded = json['isLiveEnded'] ?? false;
+    DateTime? liveExpiresAt = json['liveExpiresAt'] != null ? DateTime.tryParse(json['liveExpiresAt']) : null;
+    if (json['locationSharing'] is Map) {
+      final ls = Map<String, dynamic>.from(json['locationSharing']);
+      latitude = (ls['latitude'] as num?)?.toDouble() ?? latitude;
+      longitude = (ls['longitude'] as num?)?.toDouble() ?? longitude;
+      isLiveLocation = true;
+      if (ls['expiresAt'] != null) {
+        liveExpiresAt = DateTime.tryParse(ls['expiresAt'].toString()) ?? liveExpiresAt;
+      }
+      final status = (ls['status'] ?? '').toString().toUpperCase();
+      if (status == 'STOPPED' || status == 'EXPIRED') {
+        isLiveEnded = true;
+      }
+      if (ls['caption'] != null && ls['caption'].toString().isNotEmpty) {
+        locationTitle = ls['caption'].toString();
+      }
     }
 
     if (fileSize != null && mediaUrl != null) {
@@ -153,8 +178,8 @@ class Message {
       longitude: longitude,
       locationTitle: locationTitle,
       isLiveLocation: isLiveLocation,
-      liveExpiresAt: json['liveExpiresAt'] != null ? DateTime.tryParse(json['liveExpiresAt']) : null,
-      isLiveEnded: json['isLiveEnded'] ?? false,
+      liveExpiresAt: liveExpiresAt,
+      isLiveEnded: isLiveEnded,
       receipts: json['receipts'],
       reactions: json['reactions'],
       createdAt: DateTime.parse(json['createdAt'] ?? DateTime.now().toIso8601String()),

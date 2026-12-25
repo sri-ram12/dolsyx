@@ -1,6 +1,8 @@
 import cron from 'node-cron';
 import { prisma } from '../config/db.js';
 import cloudinary from '../config/cloudinary.config.js';
+import { expireOverdueAndPruneLocations } from '../services/location.service.js';
+import { expireOverduePolls } from '../services/poll.service.js';
 
 // ─── Helper: disappearingTimer → milliseconds ────────────────────────────────
 const timerToMs = (timer: string): number | null => {
@@ -348,6 +350,40 @@ export const initCronJobs = (io?: any) => {
       }
     } catch (error) {
       console.error('[CRON] Phase 24 scheduled delivery error:', error);
+    }
+  });
+
+  // ─── Live Location & Interactive Poll Authoritative Expiry ─────────────────
+  cron.schedule('* * * * *', async () => {
+    try {
+      const locRes = await expireOverdueAndPruneLocations().catch(() => null);
+      if (locRes && io && locRes.expiredSessions.length > 0) {
+        for (const s of locRes.expiredSessions) {
+          io.to(s.chatId).emit('location:expired', {
+            chatId: s.chatId,
+            conversationId: s.chatId,
+            sessionId: s.id,
+            messageId: s.messageId,
+            userId: s.userId,
+            session: s,
+          });
+        }
+      }
+
+      const expiredPolls = await expireOverduePolls().catch(() => []);
+      if (io && expiredPolls.length > 0) {
+        for (const ep of expiredPolls) {
+          io.to(ep.chatId).emit('poll:close', {
+            chatId: ep.chatId,
+            conversationId: ep.chatId,
+            pollId: ep.publicPoll.id,
+            messageId: ep.publicPoll.messageId,
+            poll: ep.publicPoll,
+          });
+        }
+      }
+    } catch (error) {
+      console.error('[CRON] Location/Poll expiry job error:', error);
     }
   });
 

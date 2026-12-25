@@ -24,6 +24,12 @@ import '../utils/e2ee/crypto_service.dart';
 import '../utils/media_size_helper.dart';
 import '../services/link_preview_service.dart';
 import '../models/link_preview_data.dart';
+import '../services/live_location_service.dart';
+import '../services/poll_service.dart';
+import '../screens/live_location_map_screen.dart';
+import '../screens/poll_votes_screen.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
 
 class MessageBubble extends StatelessWidget {
   final Message message;
@@ -406,7 +412,11 @@ class MessageBubble extends StatelessWidget {
     if (message.mediaType == 'CALL_LOG') {
       return _wrapSwipeable(context, _buildCallLogBubble(context));
     }
-    
+
+    if (message.mediaType == 'LOCATION_REQUEST') {
+      return _wrapSwipeable(context, _buildLocationRequestBubble(context));
+    }
+
     if (message.mediaType == 'LOCATION' || message.latitude != null) {
       return _wrapSwipeable(context, _buildLocationBubble(context));
     }
@@ -603,157 +613,12 @@ class MessageBubble extends StatelessWidget {
                         ],
                       ),
                     )
-                  // 🟢 Poll Message rendering (Pic 1 style)
+                  // Interactive Poll Message
                   else if (message.mediaType == 'POLL' || message.content.contains('"question":') || message.content.contains('"mediaType":"POLL"'))
-                    Builder(builder: (ctx) {
-                      Map<String, dynamic> pollData = {};
-                      try {
-                        String rawContent = message.content;
-                        final cached = CryptoService.instance.getCachedDecryptedContent(rawContent);
-                        if (cached != null) rawContent = cached;
-                        pollData = jsonDecode(rawContent);
-                      } catch (_) {}
-                      final question = pollData['question'] ?? 'Poll';
-                      final List<dynamic> options = (pollData['options'] as List<dynamic>?) ?? [];
-                      final authProvider = Provider.of<AuthProvider>(ctx, listen: false);
-                      final myUserId = authProvider.user?['id'] ?? 'user';
-                      
-                      final totalVotes = options.fold<int>(0, (sum, opt) => sum + (((opt['votes'] as List<dynamic>?)?.length) ?? 0));
-
-                      final pollTheme = Provider.of<ThemeProvider>(ctx).currentTheme;
-                      final pollBg = isMe
-                          ? (pollTheme.bubbleSender.computeLuminance() > 0.55
-                              ? Color.lerp(pollTheme.primaryColor, Colors.black, 0.25)!
-                              : pollTheme.bubbleSender)
-                          : (pollTheme.bubbleReceiver.computeLuminance() > 0.55
-                              ? const Color(0xFF1E293B)
-                              : pollTheme.bubbleReceiver);
-                      return Container(
-                        width: 270,
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: pollBg,
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              question,
-                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
-                            ),
-                            const SizedBox(height: 12),
-                            ...options.map((opt) {
-                              final text = opt['text'] ?? '';
-
-                              return StatefulBuilder(
-                                builder: (context, setPollState) {
-                                  final currentVotes = (opt['votes'] as List<dynamic>?) ?? [];
-                                  final userVoted = currentVotes.contains(myUserId);
-                                  final currentPct = totalVotes > 0 ? (currentVotes.length / totalVotes) : 0.0;
-
-                                  return GestureDetector(
-                                    onTap: () async {
-                                      setPollState(() {
-                                        if (userVoted) {
-                                          currentVotes.remove(myUserId);
-                                        } else {
-                                          if (pollData['allowMultiple'] != true) {
-                                            for (var o in options) {
-                                              ((o['votes'] as List<dynamic>?) ?? []).remove(myUserId);
-                                            }
-                                          }
-                                          currentVotes.add(myUserId);
-                                        }
-                                        opt['votes'] = currentVotes;
-                                      });
-                                      if (authProvider.socketService.socket?.connected == true) {
-                                        final updatedJson = jsonEncode(pollData);
-                                        String? encryptedContent;
-                                        try {
-                                          encryptedContent = await CryptoService.instance.encryptConversationPayload(
-                                            conversationId: message.conversationId,
-                                            plaintext: updatedJson,
-                                          );
-                                          CryptoService.instance.cachePlaintext(encryptedContent, updatedJson);
-                                        } catch (_) {}
-
-                                        authProvider.socketService.socket!.emit('vote_poll', {
-                                          'conversationId': message.conversationId,
-                                          'messageId': message.id,
-                                          'optionId': opt['id'],
-                                          if (encryptedContent != null) 'encryptedContent': encryptedContent,
-                                        });
-                                      }
-                                    },
-                                    child: Padding(
-                                      padding: const EdgeInsets.only(bottom: 12.0),
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Row(
-                                            children: [
-                                              Icon(
-                                                userVoted ? Icons.check_circle : Icons.radio_button_unchecked,
-                                                color: userVoted ? Colors.lightBlueAccent : Colors.white60,
-                                                size: 22,
-                                              ),
-                                              const SizedBox(width: 10),
-                                              Expanded(
-                                                child: Text(
-                                                  text,
-                                                  style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w500),
-                                                ),
-                                              ),
-                                              if (currentVotes.isNotEmpty)
-                                                Text('${currentVotes.length}', style: const TextStyle(color: Colors.white70, fontSize: 13)),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 6),
-                                          ClipRRect(
-                                            borderRadius: BorderRadius.circular(4),
-                                            child: LinearProgressIndicator(
-                                              value: currentPct,
-                                              minHeight: 6,
-                                              backgroundColor: Colors.white24,
-                                              color: Colors.white,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  );
-                                },
-                              );
-                            }),
-                            const SizedBox(height: 8),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  '$totalVotes total votes',
-                                  style: const TextStyle(color: Colors.white70, fontSize: 12, fontStyle: FontStyle.italic),
-                                ),
-                                GestureDetector(
-                                  onTap: () => _showPollVotesBottomSheet(ctx, question, options, totalVotes),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                    decoration: BoxDecoration(
-                                      color: Colors.white.withOpacity(0.12),
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                    child: const Text(
-                                      'View votes',
-                                      style: TextStyle(color: Color(0xFF53BDEB), fontSize: 12, fontWeight: FontWeight.bold),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      );
-                    })
+                    _InteractivePollCard(
+                      message: message,
+                      isMe: isMe,
+                    )
                   else if (message.mediaUrl != null && message.mediaUrl!.isNotEmpty) ...[
                     if (message.mediaType == 'IMAGE')
                       GestureDetector(
@@ -1322,116 +1187,147 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
-  void _showPollVotesBottomSheet(BuildContext context, String question, List<dynamic> options, int totalVotes) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: const Color(0xFF1F2C34),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+  Widget _buildLocationRequestBubble(BuildContext context) {
+    Map<String, dynamic> reqData = {};
+    try {
+      reqData = Map<String, dynamic>.from(jsonDecode(message.content));
+    } catch (_) {}
+
+    final requestId = (reqData['requestId'] ?? reqData['id'] ?? '').toString();
+    final note = (reqData['note'] ?? '').toString();
+    final status = (reqData['status'] ?? 'PENDING').toString().toUpperCase();
+    final responseType = (reqData['responseType'] ?? '').toString().toUpperCase();
+    final requesterName =
+        (message.sender?['username'] ?? reqData['requesterName'] ?? (isMe ? 'You' : 'Participant')).toString();
+    final theme = Provider.of<ThemeProvider>(context).currentTheme;
+    final bg = isMe ? theme.bubbleSender : theme.bubbleReceiver;
+    final fg = bg.computeLuminance() > 0.55 ? Colors.black87 : Colors.white;
+    final subFg = bg.computeLuminance() > 0.55 ? Colors.black54 : Colors.white70;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      width: 270,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 4, offset: Offset(0, 2))],
       ),
-      builder: (ctx) {
-        return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: Colors.white24,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
+              CircleAvatar(
+                radius: 16,
+                backgroundColor: const Color(0xFF00A884).withValues(alpha: 0.2),
+                child: const Icon(Icons.person_pin_circle, color: Color(0xFF00A884), size: 18),
               ),
-              const SizedBox(height: 16),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'Poll votes',
-                    style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
-                  ),
-                  Text(
-                    '$totalVotes votes',
-                    style: const TextStyle(color: Colors.white60, fontSize: 14),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Text(
-                question,
-                style: const TextStyle(color: Colors.white70, fontSize: 14, fontWeight: FontWeight.w500),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              const Divider(color: Colors.white24, height: 24),
+              const SizedBox(width: 8),
               Expanded(
-                child: ListView.separated(
-                  itemCount: options.length,
-                  separatorBuilder: (_, __) => const Divider(color: Colors.white12, height: 16),
-                  itemBuilder: (context, idx) {
-                    final opt = options[idx];
-                    final optText = opt['text'] ?? 'Option ${idx + 1}';
-                    final votes = (opt['votes'] as List<dynamic>?) ?? [];
-                    final pct = totalVotes > 0 ? (votes.length / totalVotes) : 0.0;
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              optText,
-                              style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
-                            ),
-                            Text(
-                              '${votes.length} vote${votes.length == 1 ? '' : 's'} (${(pct * 100).toInt()}%)',
-                              style: const TextStyle(color: Color(0xFF53BDEB), fontSize: 13, fontWeight: FontWeight.bold),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(4),
-                          child: LinearProgressIndicator(
-                            value: pct,
-                            minHeight: 6,
-                            backgroundColor: Colors.white12,
-                            color: const Color(0xFF00A884),
-                          ),
-                        ),
-                        if (votes.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 4,
-                            children: votes.map((v) {
-                              final voterStr = v.toString();
-                              final display = voterStr.length > 8 ? voterStr.substring(0, 8) : voterStr;
-                              return Chip(
-                                avatar: CircleAvatar(
-                                  backgroundColor: AppTheme.primaryColor,
-                                  child: Text(display.substring(0, 1).toUpperCase(), style: const TextStyle(fontSize: 10, color: Colors.white)),
-                                ),
-                                label: Text(display, style: const TextStyle(color: Colors.white70, fontSize: 11)),
-                                backgroundColor: const Color(0xFF2A3942),
-                                padding: const EdgeInsets.symmetric(horizontal: 4),
-                              );
-                            }).toList(),
-                          ),
-                        ],
-                      ],
-                    );
-                  },
+                child: Text(
+                  isMe ? 'Location Request Sent' : '$requesterName requested location',
+                  style: TextStyle(color: fg, fontWeight: FontWeight.w700, fontSize: 13),
                 ),
               ),
             ],
           ),
-        );
-      },
+          if (note.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(note, style: TextStyle(color: fg, fontSize: 13)),
+          ],
+          const SizedBox(height: 10),
+          if (status == 'REJECTED')
+            Text('Declined', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w600, fontSize: 12))
+          else if (status == 'ACCEPTED')
+            Text(
+              responseType == 'LIVE' ? 'Shared live location' : 'Shared current location',
+              style: const TextStyle(color: Color(0xFF00A884), fontWeight: FontWeight.w600, fontSize: 12),
+            )
+          else if (isMe)
+            Text('Waiting for response…', style: TextStyle(color: subFg, fontSize: 12, fontStyle: FontStyle.italic))
+          else
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ElevatedButton.icon(
+                  onPressed: requestId.isEmpty
+                      ? null
+                      : () async {
+                          try {
+                            await LiveLocationService.instance.respondToLocationRequest(
+                              requestId: requestId,
+                              action: 'ACCEPT_CURRENT',
+                            );
+                          } catch (e) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+                              );
+                            }
+                          }
+                        },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF00A884),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                  ),
+                  icon: const Icon(Icons.my_location, size: 16),
+                  label: const Text('Share Current Location', style: TextStyle(fontSize: 12)),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: requestId.isEmpty
+                            ? null
+                            : () async {
+                                try {
+                                  await LiveLocationService.instance.respondToLocationRequest(
+                                    requestId: requestId,
+                                    action: 'ACCEPT_LIVE',
+                                    durationMinutes: 15,
+                                  );
+                                } catch (e) {
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+                                    );
+                                  }
+                                }
+                              },
+                        child: Text('Live 15m', style: TextStyle(color: fg, fontSize: 12)),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextButton(
+                        onPressed: requestId.isEmpty
+                            ? null
+                            : () async {
+                                await LiveLocationService.instance.respondToLocationRequest(
+                                  requestId: requestId,
+                                  action: 'DECLINE',
+                                );
+                              },
+                        child: const Text('Decline', style: TextStyle(color: Colors.redAccent, fontSize: 12)),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          const SizedBox(height: 4),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Text(
+              DateFormat('hh:mm a').format(message.createdAt.toLocal()),
+              style: TextStyle(fontSize: 10, color: subFg),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1637,271 +1533,259 @@ class MessageBubble extends StatelessWidget {
   Widget _buildLocationBubble(BuildContext context) {
     double? lat = message.latitude;
     double? lng = message.longitude;
-    String locTitle = message.locationTitle ?? (message.isLiveLocation ? 'Sharing live location' : 'Location');
+    String locTitle = message.locationTitle ?? (message.isLiveLocation ? 'Live Location' : 'Location');
     bool isLive = message.isLiveLocation;
     DateTime? liveExpires = message.liveExpiresAt;
+    String? sessionId;
+    double? accuracy;
+    bool isEnded = message.isLiveEnded;
 
-    if ((lat == null || lng == null) && message.content.startsWith('{') && message.content.endsWith('}')) {
+    if (message.content.startsWith('{') && message.content.endsWith('}')) {
       try {
         final decoded = jsonDecode(message.content);
-        lat = (decoded['latitude'] as num?)?.toDouble() ?? 12.9716;
-        lng = (decoded['longitude'] as num?)?.toDouble() ?? 77.5946;
-        locTitle = decoded['locationTitle'] ?? (decoded['isLiveLocation'] == true ? 'Sharing live location' : 'Location');
-        isLive = decoded['isLiveLocation'] == true;
-        if (decoded['liveExpiresAt'] != null) {
-          liveExpires = DateTime.tryParse(decoded['liveExpiresAt'].toString());
+        lat ??= (decoded['latitude'] as num?)?.toDouble();
+        lng ??= (decoded['longitude'] as num?)?.toDouble();
+        locTitle = (decoded['locationTitle'] ?? decoded['caption'] ?? locTitle).toString();
+        isLive = decoded['isLiveLocation'] == true || isLive;
+        sessionId = (decoded['sessionId'] ?? decoded['id'])?.toString();
+        accuracy = (decoded['accuracy'] as num?)?.toDouble();
+        if (liveExpires == null && (decoded['expiresAt'] ?? decoded['liveExpiresAt']) != null) {
+          liveExpires = DateTime.tryParse((decoded['expiresAt'] ?? decoded['liveExpiresAt']).toString());
+        }
+        if ((decoded['status'] ?? '').toString().toUpperCase() == 'STOPPED' ||
+            (decoded['status'] ?? '').toString().toUpperCase() == 'EXPIRED') {
+          isEnded = true;
         }
       } catch (_) {}
     }
 
-    final double finalLat = lat ?? 12.9716;
-    final double finalLng = lng ?? 77.5946;
+    return AnimatedBuilder(
+      animation: LiveLocationService.instance,
+      builder: (ctx, _) {
+        final liveSession = sessionId != null
+            ? LiveLocationService.instance.getSessionById(message.conversationId, sessionId)
+            : null;
+        final double? curLat = (liveSession?['latitude'] as num?)?.toDouble() ?? lat;
+        final double? curLng = (liveSession?['longitude'] as num?)?.toDouble() ?? lng;
+        final double? curAcc = (liveSession?['accuracy'] as num?)?.toDouble() ?? accuracy;
+        final DateTime? expAt = liveSession?['expiresAt'] != null
+            ? DateTime.tryParse(liveSession!['expiresAt'].toString())
+            : liveExpires;
+        final String sessionStatus = (liveSession?['status'] ?? '').toString().toUpperCase();
+        final bool actuallyEnded = isEnded ||
+            sessionStatus == 'STOPPED' ||
+            sessionStatus == 'EXPIRED' ||
+            (isLive && expAt != null && !expAt.isAfter(DateTime.now()));
 
-    String senderName = isMe ? 'You' : 'User';
-    if (message.sender != null) {
-      senderName = message.sender!['username'] ?? message.sender!['name'] ?? message.sender!['savedName'] ?? senderName;
-    }
-
-    void openMapApp() async {
-      final String encodedName = Uri.encodeComponent("$senderName's Location");
-      final Uri googleMapsUri = Uri.parse('https://www.google.com/maps/search/?api=1&query=$finalLat,$finalLng');
-      final Uri geoUri = Uri.parse('geo:$finalLat,$finalLng?q=$finalLat,$finalLng($encodedName)');
-
-      try {
-        if (await canLaunchUrl(geoUri)) {
-          await launchUrl(geoUri, mode: LaunchMode.externalApplication);
-          return;
-        }
-      } catch (_) {}
-
-      try {
-        if (await canLaunchUrl(googleMapsUri)) {
-          await launchUrl(googleMapsUri, mode: LaunchMode.externalApplication);
-        } else {
-          await launchUrl(googleMapsUri, mode: LaunchMode.platformDefault);
-        }
-      } catch (_) {
-        await launchUrl(googleMapsUri, mode: LaunchMode.externalNonBrowserApplication);
-      }
-    }
-
-    return GestureDetector(
-        onTap: openMapApp,
-        child: Container(
-          margin: const EdgeInsets.only(bottom: 8),
-          width: 270,
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            color: isMe ? AppTheme.bubbleSender : AppTheme.bubbleReceiver,
-            borderRadius: BorderRadius.circular(16).copyWith(
-              bottomRight: isMe ? const Radius.circular(4) : const Radius.circular(16),
-              bottomLeft: !isMe ? const Radius.circular(4) : const Radius.circular(16),
+        if (curLat == null || curLng == null) {
+          return Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: isMe ? AppTheme.bubbleSender : AppTheme.bubbleReceiver,
+              borderRadius: BorderRadius.circular(16),
             ),
-            boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0, 2))],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // 1. Street Map Preview Image with Sender Name Overlay & Red Pin Marker
-              SizedBox(
-                height: 150,
-                width: 270,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    Positioned.fill(
-                      child: Image.network(
-                        'https://static-maps.yandex.ru/1.x/?lang=en_US&ll=$finalLng,$finalLat&z=16&l=map&pt=$finalLng,$finalLat,pm2rdm',
-                        fit: BoxFit.cover,
-                        errorBuilder: (ctx, err, stack) => Container(
-                          color: const Color(0xFF1E293B),
-                          child: Center(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.location_on, size: 42, color: Colors.redAccent),
-                                const SizedBox(height: 4),
-                                Text(
-                                  '${finalLat.toStringAsFixed(6)}, ${finalLng.toStringAsFixed(6)}',
-                                  style: const TextStyle(color: Colors.white70, fontSize: 11),
+            child: const Text('Location unavailable'),
+          );
+        }
+
+        final senderName = isMe
+            ? 'You'
+            : (message.sender?['username'] ?? message.sender?['name'] ?? 'Participant').toString();
+        final senderAvatar = message.sender?['avatarUrl']?.toString();
+        final theme = Provider.of<ThemeProvider>(ctx).currentTheme;
+        final bubbleBg = isMe ? theme.bubbleSender : theme.bubbleReceiver;
+        final textColor = bubbleBg.computeLuminance() > 0.55 ? Colors.black87 : Colors.white;
+        final subColor = bubbleBg.computeLuminance() > 0.55 ? Colors.black54 : Colors.white70;
+
+        String remainingText = 'Ended';
+        if (isLive && !actuallyEnded && expAt != null) {
+          final diff = expAt.difference(DateTime.now());
+          if (diff.inHours >= 1) {
+            remainingText = 'Live • ${diff.inHours}h ${diff.inMinutes.remainder(60)}m left';
+          } else {
+            remainingText = 'Live • ${diff.inMinutes.clamp(0, 60)}m left';
+          }
+        }
+
+        void openFullMap() {
+          Navigator.push(
+            ctx,
+            MaterialPageRoute(
+              builder: (_) => LiveLocationMapScreen(
+                chatId: message.conversationId,
+                chatName: senderName,
+                isLiveMode: isLive,
+                initialLatitude: curLat,
+                initialLongitude: curLng,
+                initialAccuracy: curAcc,
+                initialTitle: locTitle,
+                focusSessionId: sessionId,
+                senderName: senderName,
+                senderAvatar: senderAvatar,
+                expiresAt: expAt,
+                isEnded: actuallyEnded,
+              ),
+            ),
+          );
+        }
+
+        return GestureDetector(
+          onTap: openFullMap,
+          child: Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            width: 272,
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              color: bubbleBg,
+              borderRadius: BorderRadius.circular(16).copyWith(
+                bottomRight: isMe ? const Radius.circular(4) : const Radius.circular(16),
+                bottomLeft: !isMe ? const Radius.circular(4) : const Radius.circular(16),
+              ),
+              boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0, 2))],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  height: 145,
+                  width: 272,
+                  child: Stack(
+                    children: [
+                      IgnorePointer(
+                        child: FlutterMap(
+                          options: MapOptions(
+                            initialCenter: LatLng(curLat, curLng),
+                            initialZoom: 15.5,
+                            interactionOptions: const InteractionOptions(flags: InteractiveFlag.none),
+                          ),
+                          children: [
+                            TileLayer(
+                              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                              userAgentPackageName: 'com.dolsyx.mobile_app',
+                            ),
+                            MarkerLayer(
+                              markers: [
+                                Marker(
+                                  point: LatLng(curLat, curLng),
+                                  width: 44,
+                                  height: 44,
+                                  child: CircleAvatar(
+                                    radius: 18,
+                                    backgroundColor: actuallyEnded ? Colors.grey : const Color(0xFF00A884),
+                                    child: CircleAvatar(
+                                      radius: 15,
+                                      backgroundImage: senderAvatar != null &&
+                                              ApiService.getMediaUrl(senderAvatar).isNotEmpty
+                                          ? NetworkImage(ApiService.getMediaUrl(senderAvatar))
+                                          : null,
+                                      child: (senderAvatar == null || ApiService.getMediaUrl(senderAvatar).isEmpty)
+                                          ? Text(senderName[0].toUpperCase(), style: const TextStyle(fontSize: 12))
+                                          : null,
+                                    ),
+                                  ),
                                 ),
                               ],
                             ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    // Top Sender Name Banner Overlay
-                    Positioned(
-                      top: 0,
-                      left: 0,
-                      right: 0,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        color: Colors.black.withOpacity(0.7),
-                        child: Row(
-                          children: [
-                            Icon(
-                              isLive ? Icons.my_location : Icons.person_pin_circle,
-                              color: isLive ? Colors.greenAccent : Colors.redAccent,
-                              size: 16,
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                "$senderName's Location",
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 12,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            if (isLive)
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: Colors.green,
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: const Text(
-                                  'LIVE',
-                                  style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold),
-                                ),
-                              ),
                           ],
                         ),
                       ),
-                    ),
-                    // Center Red Pin Marker Container with User Name Badge
-                    Positioned(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      if (isLive)
+                        Positioned(
+                          top: 8,
+                          left: 8,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                             decoration: BoxDecoration(
-                              color: Colors.white,
+                              color: actuallyEnded ? Colors.black54 : const Color(0xFF00A884),
                               borderRadius: BorderRadius.circular(12),
-                              boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 4)],
                             ),
                             child: Text(
-                              senderName,
-                              style: const TextStyle(
-                                color: Colors.black87,
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                              ),
+                              remainingText,
+                              style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700),
                             ),
                           ),
-                          const Icon(Icons.location_on, size: 32, color: Colors.redAccent),
-                        ],
-                      ),
-                    ),
-                    // Route tracing pill badge at bottom left
-                    Positioned(
-                      bottom: 8,
-                      left: 8,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: AppTheme.primaryColor,
-                          borderRadius: BorderRadius.circular(12),
-                          boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 4)],
                         ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.near_me, color: Colors.white, size: 12),
-                            SizedBox(width: 4),
-                            Text('Track GPS', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              // 2. Title & Address details with Reverse Geocoding
-              Padding(
-                padding: const EdgeInsets.all(10.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    FutureBuilder<String>(
-                      future: _reverseGeocode(finalLat, finalLng),
-                      builder: (context, snapshot) {
-                        final String displayPlace = snapshot.data ?? (locTitle.isNotEmpty && locTitle != 'Location' && locTitle != 'Current Location' ? locTitle : 'Fetching place name...');
-                        return Row(
-                          children: [
-                            Icon(
-                              isLive ? Icons.my_location : Icons.location_on,
-                              color: isLive ? Colors.green : Colors.redAccent,
-                              size: 18,
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                displayPlace,
-                                style: TextStyle(
-                                  color: isMe ? (AppTheme.bubbleSender.computeLuminance() > 0.5 ? Colors.black87 : Colors.white) : (AppTheme.bubbleReceiver.computeLuminance() > 0.5 ? Colors.black87 : Colors.white),
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 13,
-                                ),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'GPS: ${finalLat.toStringAsFixed(6)}°, ${finalLng.toStringAsFixed(6)}°',
-                      style: TextStyle(
-                        color: isMe ? (AppTheme.bubbleSender.computeLuminance() > 0.5 ? Colors.black54 : Colors.white70) : (AppTheme.bubbleReceiver.computeLuminance() > 0.5 ? Colors.black54 : Colors.white70),
-                        fontSize: 11,
-                        fontWeight: FontWeight.w500,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    if ((isLive || message.isLiveLocation) && liveExpires != null) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        'Expires: ${DateFormat('h:mm a').format(liveExpires.toLocal())}',
-                        style: TextStyle(
-                          color: isMe ? (AppTheme.bubbleSender.computeLuminance() > 0.5 ? Colors.black54 : Colors.white70) : (AppTheme.bubbleReceiver.computeLuminance() > 0.5 ? Colors.black54 : Colors.white70),
-                          fontSize: 10,
-                          fontStyle: FontStyle.italic,
+                      Positioned(
+                        bottom: 8,
+                        right: 8,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.65),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.open_in_full, color: Colors.white, size: 12),
+                              SizedBox(width: 4),
+                              Text('Open Map', style: TextStyle(color: Colors.white, fontSize: 11)),
+                            ],
+                          ),
                         ),
                       ),
                     ],
-                    const SizedBox(height: 4),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        Text(
-                          DateFormat('hh:mm a').format(message.createdAt.toLocal()),
-                          style: TextStyle(
-                            fontSize: 10,
-                            color: isMe ? (AppTheme.bubbleSender.computeLuminance() > 0.5 ? Colors.black54 : Colors.white70) : (AppTheme.bubbleReceiver.computeLuminance() > 0.5 ? Colors.black54 : Colors.white70),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(10.0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        locTitle,
+                        style: TextStyle(color: textColor, fontWeight: FontWeight.w700, fontSize: 14),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        [
+                          '${curLat.toStringAsFixed(5)}, ${curLng.toStringAsFixed(5)}',
+                          if (curAcc != null) '±${curAcc.round()}m',
+                        ].join(' • '),
+                        style: TextStyle(color: subColor, fontSize: 11),
+                      ),
+                      if (isMe && isLive && !actuallyEnded) ...[
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          width: double.infinity,
+                          child: TextButton(
+                            style: TextButton.styleFrom(
+                              backgroundColor: Colors.redAccent.withValues(alpha: 0.16),
+                              foregroundColor: Colors.redAccent,
+                              padding: const EdgeInsets.symmetric(vertical: 6),
+                            ),
+                            onPressed: () {
+                              LiveLocationService.instance.stopLiveLocation(
+                                sessionId: sessionId,
+                                messageId: message.id,
+                              );
+                            },
+                            child: const Text('Stop sharing', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
                           ),
                         ),
                       ],
-                    ),
-                  ],
+                      const SizedBox(height: 2),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          DateFormat('hh:mm a').format(message.createdAt.toLocal()),
+                          style: TextStyle(fontSize: 10, color: subColor),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-      );
-    }
+        );
+      },
+    );
+  }
 
   Widget _buildCallLogBubble(BuildContext context) {
     final bool isVideo = message.mediaUrl == 'video';
@@ -2566,6 +2450,366 @@ class _RichLinkPreviewCardState extends State<_RichLinkPreviewCard> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _InteractivePollCard extends StatefulWidget {
+  final Message message;
+  final bool isMe;
+
+  const _InteractivePollCard({
+    required this.message,
+    required this.isMe,
+  });
+
+  @override
+  State<_InteractivePollCard> createState() => _InteractivePollCardState();
+}
+
+class _InteractivePollCardState extends State<_InteractivePollCard> {
+  Map<String, dynamic> _poll = {};
+  List<String> _myVotes = [];
+  bool _voting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _parseFromMessage();
+  }
+
+  @override
+  void didUpdateWidget(covariant _InteractivePollCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.message.content != widget.message.content ||
+        oldWidget.message.id != widget.message.id) {
+      _parseFromMessage();
+    }
+  }
+
+  void _parseFromMessage() {
+    Map<String, dynamic> decoded = {};
+    try {
+      String raw = widget.message.content;
+      final cached = CryptoService.instance.getCachedDecryptedContent(raw);
+      if (cached != null) raw = cached;
+      decoded = Map<String, dynamic>.from(jsonDecode(raw));
+    } catch (_) {}
+
+    final myUserId = Provider.of<AuthProvider>(context, listen: false).user?['id']?.toString() ?? '';
+    final List<String> detectedVotes = [];
+    if (decoded['myVotes'] is List) {
+      detectedVotes.addAll((decoded['myVotes'] as List).map((e) => e.toString()));
+    } else if (decoded['options'] is List) {
+      for (final o in decoded['options'] as List) {
+        if (o is Map) {
+          if (o['voters'] is List) {
+            final voted = (o['voters'] as List).any((v) => v is Map && v['id']?.toString() == myUserId);
+            if (voted) detectedVotes.add(o['id'].toString());
+          } else if (o['votes'] is List && (o['votes'] as List).contains(myUserId)) {
+            detectedVotes.add(o['id'].toString());
+          }
+        }
+      }
+    }
+
+    setState(() {
+      _poll = decoded;
+      if (decoded['myVotes'] is List || detectedVotes.isNotEmpty) {
+        _myVotes = detectedVotes;
+      }
+    });
+  }
+
+  String get _pollId => (_poll['pollId'] ?? _poll['id'] ?? '').toString();
+
+  Future<void> _castVote(String optionId) async {
+    final status = (_poll['status'] ?? 'OPEN').toString().toUpperCase();
+    final expiresAtStr = _poll['expiresAt']?.toString();
+    final exp = expiresAtStr != null ? DateTime.tryParse(expiresAtStr) : null;
+    if (status != 'OPEN' || (exp != null && !exp.isAfter(DateTime.now()))) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('This poll has closed')),
+      );
+      return;
+    }
+
+    final pollId = _pollId;
+    if (pollId.isEmpty) return; // Legacy pre-migration poll without server pollId
+
+    final allowMultiple = _poll['allowMultipleAnswers'] == true || _poll['allowMultiple'] == true;
+    final previousVotes = List<String>.from(_myVotes);
+
+    setState(() {
+      _voting = true;
+      if (_myVotes.contains(optionId)) {
+        _myVotes.remove(optionId);
+      } else {
+        if (!allowMultiple) _myVotes.clear();
+        _myVotes.add(optionId);
+      }
+    });
+
+    try {
+      final res = await PollService.instance.votePoll(
+        pollId: pollId,
+        optionId: optionId,
+        action: 'TOGGLE',
+      );
+      if (mounted && res['poll'] is Map) {
+        final serverPoll = Map<String, dynamic>.from(res['poll']);
+        setState(() {
+          _poll = serverPoll;
+          if (serverPoll['myVotes'] is List) {
+            _myVotes = (serverPoll['myVotes'] as List).map((e) => e.toString()).toList();
+          }
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _myVotes = previousVotes);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _voting = false);
+    }
+  }
+
+  Future<void> _promptAddOption() async {
+    final pollId = _pollId;
+    if (pollId.isEmpty) return;
+    final ctrl = TextEditingController();
+    final added = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Add Poll Option'),
+        content: TextField(
+          controller: ctrl,
+          maxLength: 100,
+          decoration: const InputDecoration(
+            hintText: 'Enter option text...',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (added == null || added.isEmpty) return;
+
+    try {
+      final res = await PollService.instance.addOption(pollId: pollId, optionText: added);
+      if (mounted && res['poll'] is Map) {
+        setState(() => _poll = Map<String, dynamic>.from(res['poll']));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pollTheme = Provider.of<ThemeProvider>(context).currentTheme;
+    final pollBg = widget.isMe
+        ? (pollTheme.bubbleSender.computeLuminance() > 0.55
+            ? Color.lerp(pollTheme.primaryColor, Colors.black, 0.25)!
+            : pollTheme.bubbleSender)
+        : (pollTheme.bubbleReceiver.computeLuminance() > 0.55
+            ? const Color(0xFF1E293B)
+            : pollTheme.bubbleReceiver);
+
+    final question = (_poll['question'] ?? 'Poll').toString();
+    final creatorName = (_poll['creatorName'] ?? widget.message.sender?['username'] ?? '').toString();
+    final options = (_poll['options'] as List?) ?? const [];
+    final allowMultiple = _poll['allowMultipleAnswers'] == true || _poll['allowMultiple'] == true;
+    final isAnonymous = _poll['hideVoterIdentities'] == true;
+    final allowAddingOptions = _poll['allowAddingOptions'] == true;
+    final status = (_poll['status'] ?? 'OPEN').toString().toUpperCase();
+    final expiresAtStr = _poll['expiresAt']?.toString();
+    final exp = expiresAtStr != null ? DateTime.tryParse(expiresAtStr) : null;
+    final isClosed = status != 'OPEN' || (exp != null && !exp.isAfter(DateTime.now()));
+    final totalParticipants = (_poll['totalParticipants'] as num?)?.toInt() ??
+        (_poll['totalVotes'] as num?)?.toInt() ??
+        options.fold<int>(0, (sum, o) {
+          if (o is Map) {
+            return sum + ((o['voteCount'] as num?)?.toInt() ?? (o['votes'] as List?)?.length ?? 0);
+          }
+          return sum;
+        });
+
+    return Container(
+      width: 274,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: pollBg,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.poll_rounded, color: Color(0xFF53BDEB), size: 16),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  creatorName.isNotEmpty ? creatorName : 'Poll',
+                  style: const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w600),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (isAnonymous)
+                const Padding(
+                  padding: EdgeInsets.only(right: 6),
+                  child: Icon(Icons.visibility_off, size: 14, color: Colors.white60),
+                ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: (isClosed ? Colors.orangeAccent : const Color(0xFF00A884)).withValues(alpha: 0.25),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  isClosed ? (status == 'OPEN' ? 'EXPIRED' : status) : (allowMultiple ? 'MULTI' : 'SINGLE'),
+                  style: TextStyle(
+                    color: isClosed ? Colors.orangeAccent : const Color(0xFF53F4C5),
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            question,
+            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+          ),
+          const SizedBox(height: 12),
+          for (final raw in options)
+            Builder(
+              builder: (_) {
+                final opt = Map<String, dynamic>.from(raw as Map);
+                final optId = (opt['id'] ?? '').toString();
+                final optText = (opt['text'] ?? opt['optionText'] ?? '').toString();
+                final count = (opt['voteCount'] as num?)?.toInt() ??
+                    (opt['votes'] as List?)?.length ??
+                    0;
+                final pctInt = (opt['percentage'] as num?)?.toInt() ??
+                    (totalParticipants > 0 ? ((count / totalParticipants) * 100).round() : 0);
+                final isSelected = _myVotes.contains(optId);
+
+                return GestureDetector(
+                  onTap: (_voting || isClosed) ? null : () => _castVote(optId),
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              allowMultiple
+                                  ? (isSelected ? Icons.check_box : Icons.check_box_outline_blank)
+                                  : (isSelected ? Icons.radio_button_checked : Icons.radio_button_unchecked),
+                              color: isSelected ? const Color(0xFF53F4C5) : Colors.white60,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                optText,
+                                style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w500),
+                              ),
+                            ),
+                            Text(
+                              '$count ($pctInt%)',
+                              style: const TextStyle(color: Colors.white70, fontSize: 12),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 5),
+                        TweenAnimationBuilder<double>(
+                          duration: const Duration(milliseconds: 280),
+                          curve: Curves.easeOutCubic,
+                          tween: Tween<double>(begin: 0, end: (pctInt / 100).clamp(0.0, 1.0)),
+                          builder: (_, val, __) => ClipRRect(
+                            borderRadius: BorderRadius.circular(4),
+                            child: LinearProgressIndicator(
+                              value: val,
+                              minHeight: 6,
+                              backgroundColor: Colors.white24,
+                              color: isSelected ? const Color(0xFF53F4C5) : Colors.white,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          if (allowAddingOptions && !isClosed && options.length < 12) ...[
+            TextButton.icon(
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                foregroundColor: const Color(0xFF53BDEB),
+              ),
+              onPressed: _promptAddOption,
+              icon: const Icon(Icons.add, size: 16),
+              label: const Text('Add option', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+            ),
+          ],
+          const SizedBox(height: 4),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                '$totalParticipants participant${totalParticipants == 1 ? '' : 's'}',
+                style: const TextStyle(color: Colors.white70, fontSize: 12),
+              ),
+              if (_pollId.isNotEmpty)
+                GestureDetector(
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => PollVotesScreen(
+                          pollId: _pollId,
+                          initialPoll: _poll,
+                        ),
+                      ),
+                    );
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Text(
+                      'View votes',
+                      style: TextStyle(color: Color(0xFF53BDEB), fontSize: 12, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }

@@ -2064,13 +2064,28 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
 
     // Fast concurrent decryption across messages using Future.wait
     final futures = list.map((m) async {
-      // Reuse already decrypted message instance if content is unchanged and not an encrypted payload
+      // Reuse already decrypted message instance ONLY if content, receipts/location/poll state are completely unchanged
       final existing = existingMap[m.id];
       if (existing != null) {
         final existingRaw = existing.content.trim();
         final isCipher = existingRaw.startsWith('{') && (existingRaw.contains('"ciphertext"') || existingRaw.contains('"e2ee"'));
-        if (!isCipher && (existing.reactions?.length ?? 0) == (m.reactions?.length ?? 0) && existing.isViewed == m.isViewed) {
+        final unchangedPayload = existing.content == m.content &&
+            existing.latitude == m.latitude &&
+            existing.longitude == m.longitude &&
+            existing.isLiveEnded == m.isLiveEnded &&
+            existing.isDeleted == m.isDeleted &&
+            existing.isEdited == m.isEdited &&
+            (existing.reactions?.length ?? 0) == (m.reactions?.length ?? 0) &&
+            existing.isViewed == m.isViewed;
+        if (!isCipher && unchangedPayload) {
           return existing;
+        }
+      }
+
+      if (m.mediaType == 'POLL' || m.mediaType == 'LOCATION' || m.mediaType == 'LOCATION_REQUEST') {
+        final mRaw = m.content.trim();
+        if (!(mRaw.contains('"ciphertext"') || mRaw.contains('"e2ee"'))) {
+          return m;
         }
       }
 
@@ -2303,6 +2318,9 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
             for (int i = 0; i < _messages.length; i++) {
               if (_messages[i].id != mergedList[i].id ||
                   _messages[i].content != mergedList[i].content ||
+                  _messages[i].latitude != mergedList[i].latitude ||
+                  _messages[i].longitude != mergedList[i].longitude ||
+                  _messages[i].isLiveEnded != mergedList[i].isLiveEnded ||
                   _messages[i].isDeleted != mergedList[i].isDeleted ||
                   _messages[i].isEdited != mergedList[i].isEdited ||
                   _receiptSignature(_messages[i]) != _receiptSignature(mergedList[i]) ||
@@ -2312,6 +2330,12 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
                 break;
               }
             }
+          }
+
+          // Keep live sessions synced over REST on serverless hosts while viewing chat
+          if (!(_cachedAuthProvider?.socketService.isConnected ?? false) &&
+              mergedList.any((m) => m.isLiveLocation && !m.isLiveEnded)) {
+            LiveLocationService.instance.fetchChatActiveLocations(widget.conversationId);
           }
 
           if (hasChanges) {

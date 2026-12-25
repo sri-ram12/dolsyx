@@ -1655,6 +1655,7 @@ class MessageBubble extends StatelessWidget {
                     children: [
                       IgnorePointer(
                         child: FlutterMap(
+                          key: ValueKey('${message.id}_${curLat.toStringAsFixed(5)}_${curLng.toStringAsFixed(5)}_${theme.isDark}'),
                           options: MapOptions(
                             initialCenter: LatLng(curLat, curLng),
                             initialZoom: 15.5,

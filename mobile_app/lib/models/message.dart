@@ -97,6 +97,10 @@ class Message {
         final Map<String, dynamic> decoded = jsonDecode(contentStr);
         if (decoded['question'] != null || decoded['mediaType'] == 'POLL' || json['mediaType'] == 'POLL') {
           mediaType = 'POLL';
+          if (json['poll'] is Map) {
+            final pMap = Map<String, dynamic>.from(json['poll']);
+            contentStr = jsonEncode({'mediaType': 'POLL', ...pMap});
+          }
         } else if (decoded['encryptedMedia'] == true || decoded['mediaUrl'] != null) {
           mediaUrl = decoded['mediaUrl'] ?? mediaUrl;
           mediaType = decoded['mediaType'] ?? mediaType;
@@ -112,16 +116,36 @@ class Message {
           mediaType = 'LOCATION';
           latitude = (decoded['latitude'] as num?)?.toDouble() ?? latitude;
           longitude = (decoded['longitude'] as num?)?.toDouble() ?? longitude;
-          locationTitle = decoded['locationTitle'] ?? decoded['caption'] ?? locationTitle ?? 'Shared Location';
-          isLiveLocation = decoded['isLiveLocation'] ?? isLiveLocation;
-          contentStr = decoded['locationTitle']?.toString() ?? decoded['caption']?.toString() ?? '';
+          locationTitle = (decoded['locationTitle'] ?? decoded['caption'] ?? locationTitle ?? 'Shared Location').toString();
+          isLiveLocation = decoded['isLiveLocation'] == true || isLiveLocation;
+          // Preserve full JSON payload (sessionId, accuracy, status, expiresAt) for live tracking!
+          if (json['locationSharing'] is Map) {
+            final ls = Map<String, dynamic>.from(json['locationSharing']);
+            decoded['sessionId'] ??= ls['id'] ?? ls['sessionId'];
+            decoded['status'] = ls['status'] ?? decoded['status'];
+            decoded['expiresAt'] ??= ls['expiresAt'];
+            decoded['accuracy'] ??= ls['accuracy'];
+            decoded['latitude'] = ls['latitude'] ?? decoded['latitude'];
+            decoded['longitude'] = ls['longitude'] ?? decoded['longitude'];
+            contentStr = jsonEncode(decoded);
+          }
         } else if (decoded['mediaType'] == 'LOCATION_REQUEST' || json['mediaType'] == 'LOCATION_REQUEST') {
           mediaType = 'LOCATION_REQUEST';
+          if (json['locationRequest'] is Map) {
+            final lr = Map<String, dynamic>.from(json['locationRequest']);
+            decoded['requestId'] ??= lr['id'];
+            decoded['status'] = lr['status'] ?? decoded['status'];
+            decoded['responseType'] = lr['responseType'] ?? decoded['responseType'];
+            decoded['sessionId'] = lr['sessionId'] ?? decoded['sessionId'];
+          }
           contentStr = jsonEncode(decoded);
         }
       } catch (_) {}
     } else if (json['mediaType'] == 'POLL') {
       mediaType = 'POLL';
+      if (json['poll'] is Map) {
+        contentStr = jsonEncode({'mediaType': 'POLL', ...Map<String, dynamic>.from(json['poll'])});
+      }
     } else if (json['mediaType'] == 'LOCATION') {
       mediaType = 'LOCATION';
     } else if (json['mediaType'] == 'LOCATION_REQUEST') {

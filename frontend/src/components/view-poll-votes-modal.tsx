@@ -2,12 +2,14 @@
 
 import React, { useEffect, useState } from "react";
 import { X, EyeOff, Lock, Edit3, Trash2, CheckCircle2 } from "lucide-react";
+import { API_URL } from "@/context/auth-context";
 
 interface ViewPollVotesModalProps {
   open: boolean;
   onClose: () => void;
   poll: any;
   currentUserId: string;
+  token?: string | null;
   onEditQuestion: (pollId: string, question: string) => Promise<void>;
   onClosePoll: (pollId: string) => Promise<void>;
   onDeletePoll: (pollId: string, scope: "EVERYONE" | "ME") => Promise<void>;
@@ -18,30 +20,47 @@ export default function ViewPollVotesModal({
   onClose,
   poll,
   currentUserId,
+  token,
   onEditQuestion,
   onClosePoll,
   onDeletePoll,
 }: ViewPollVotesModalProps) {
+  const [livePoll, setLivePoll] = useState<any>(poll);
   const [editing, setEditing] = useState(false);
   const [draftQuestion, setDraftQuestion] = useState(poll?.question || "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    setLivePoll(poll);
     setDraftQuestion(poll?.question || "");
     setEditing(false);
     setError(null);
   }, [poll]);
 
-  if (!open || !poll) return null;
+  useEffect(() => {
+    const pid = poll?.pollId || poll?.id;
+    if (!open || !token || !pid) return;
+    fetch(`${API_URL}/api/polls/${pid}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.poll) setLivePoll(d.poll);
+      })
+      .catch(() => {});
+  }, [open, token, poll?.pollId, poll?.id]);
 
-  const isCreator = poll.creatorId === currentUserId;
-  const status = String(poll.status || "OPEN").toUpperCase();
+  const activePoll = livePoll || poll;
+  if (!open || !activePoll) return null;
+
+  const isCreator = activePoll.creatorId === currentUserId;
+  const status = String(activePoll.status || "OPEN").toUpperCase();
   const isOpen = status === "OPEN";
-  const canEdit = isCreator && Boolean(poll.canEditQuestion);
-  const isAnonymous = Boolean(poll.hideVoterIdentities);
-  const options: any[] = Array.isArray(poll.options) ? poll.options : [];
-  const pollId = poll.pollId || poll.id;
+  const canEdit = isCreator && Boolean(activePoll.canEditQuestion);
+  const isAnonymous = Boolean(activePoll.hideVoterIdentities);
+  const options: any[] = Array.isArray(activePoll.options) ? activePoll.options : [];
+  const pollId = activePoll.pollId || activePoll.id;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
@@ -50,7 +69,7 @@ export default function ViewPollVotesModal({
           <div>
             <h3 className="font-bold text-base text-[var(--theme-text-primary)]">Poll Results</h3>
             <p className="text-xs text-[var(--theme-text-secondary)]">
-              {poll.totalParticipants ?? 0} participant{(poll.totalParticipants ?? 0) === 1 ? "" : "s"} • {status}
+              {activePoll.totalParticipants ?? 0} participant{(activePoll.totalParticipants ?? 0) === 1 ? "" : "s"} • {status}
             </p>
           </div>
           <button
@@ -104,15 +123,15 @@ export default function ViewPollVotesModal({
             </div>
           ) : (
             <div>
-              <h4 className="font-bold text-base text-[var(--theme-text-primary)]">{poll.question}</h4>
-              {poll.creatorName && (
+              <h4 className="font-bold text-base text-[var(--theme-text-primary)]">{activePoll.question}</h4>
+              {activePoll.creatorName && (
                 <p className="text-xs text-[var(--theme-text-secondary)] mt-0.5">
-                  Created by {poll.creatorName}
+                  Created by {activePoll.creatorName}
                 </p>
               )}
-              {poll.expiresAt && (
+              {activePoll.expiresAt && (
                 <p className="text-xs text-[var(--theme-text-secondary)] mt-0.5">
-                  Closes: {new Date(poll.expiresAt).toLocaleString()}
+                  Closes: {new Date(activePoll.expiresAt).toLocaleString()}
                 </p>
               )}
             </div>

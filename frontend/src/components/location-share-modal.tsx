@@ -74,10 +74,10 @@ export default function LocationShareModal({
     if (!token) return;
     try {
       const [revRes, nearRes] = await Promise.all([
-        fetch(`${API_URL}/location/places/reverse?lat=${lat}&lng=${lng}`, {
+        fetch(`${API_URL}/api/location/places/reverse?lat=${lat}&lng=${lng}`, {
           headers: { Authorization: `Bearer ${token}` },
         }),
-        fetch(`${API_URL}/location/places/nearby?lat=${lat}&lng=${lng}`, {
+        fetch(`${API_URL}/api/location/places/nearby?lat=${lat}&lng=${lng}`, {
           headers: { Authorization: `Bearer ${token}` },
         }),
       ]);
@@ -213,7 +213,7 @@ export default function LocationShareModal({
       try {
         const near = pinCoords ? `&lat=${pinCoords.latitude}&lng=${pinCoords.longitude}` : "";
         const res = await fetch(
-          `${API_URL}/location/places/search?q=${encodeURIComponent(searchQuery.trim())}${near}`,
+          `${API_URL}/api/location/places/search?q=${encodeURIComponent(searchQuery.trim())}${near}`,
           { headers: { Authorization: `Bearer ${token}` } }
         );
         if (res.ok) {

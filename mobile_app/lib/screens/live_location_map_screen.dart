@@ -128,6 +128,19 @@ class _LiveLocationMapScreenState extends State<LiveLocationMapScreen>
     if (!mounted) return;
     final focused = _resolveFocusedSession();
     if (focused != null) {
+      final sid = (focused['id'] ?? focused['sessionId'])?.toString();
+      if (_trailPoints.isEmpty && sid != null && sid.isNotEmpty) {
+        LiveLocationService.instance.getSessionTrail(sid).then((rawTrail) {
+          if (mounted && rawTrail.isNotEmpty) {
+            setState(() {
+              _trailPoints = rawTrail
+                  .where((p) => p['latitude'] is num && p['longitude'] is num)
+                  .map((p) => LatLng((p['latitude'] as num).toDouble(), (p['longitude'] as num).toDouble()))
+                  .toList();
+            });
+          }
+        });
+      }
       final lat = (focused['latitude'] as num?)?.toDouble();
       final lng = (focused['longitude'] as num?)?.toDouble();
       if (lat != null && lng != null) {

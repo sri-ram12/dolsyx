@@ -462,7 +462,7 @@ function PollMessage({
           });
         });
       } else if (token) {
-        const res = await fetch(`${API_URL}/polls/${pollId}/vote`, {
+        const res = await fetch(`${API_URL}/api/polls/${pollId}/vote`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -480,7 +480,7 @@ function PollMessage({
     } catch {
       if (token) {
         try {
-          const res = await fetch(`${API_URL}/polls/${pollId}/vote`, {
+          const res = await fetch(`${API_URL}/api/polls/${pollId}/vote`, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -504,7 +504,7 @@ function PollMessage({
 
   const handleAddOption = async () => {
     if (!pollId || !newOptionText.trim() || !token) return;
-    const res = await fetch(`${API_URL}/polls/${pollId}/options`, {
+    const res = await fetch(`${API_URL}/api/polls/${pollId}/options`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -1411,6 +1411,13 @@ export default function ChatWindow({
           const data = JSON.parse(rawText);
           
           const finalMessages = await Promise.all(data.map(async (msg: any) => {
+            if (
+              (msg.mediaType === "POLL" || msg.mediaType === "LOCATION" || msg.mediaType === "LOCATION_REQUEST") &&
+              typeof msg.content === "string" &&
+              !(msg.content.includes('"ciphertext"') || msg.content.includes('"e2ee"'))
+            ) {
+              return msg;
+            }
             if (msg.content && msg.content.startsWith("{")) {
               try {
                 const plaintext = await decryptIncomingContent(msg.content, msg.senderId, chat.id, user?.id);
@@ -1479,8 +1486,8 @@ export default function ChatWindow({
               saveLocalMessages(user.id, chat.id, merged);
             }
 
-            const prevSig = prev.map((m: any) => `${m.id}:${m.content}:${(m.receipts || []).map((r: any) => r.status).join(",")}:${(m.reactions || []).length}:${m.isDeleted}`).join("|");
-            const nextSig = merged.map((m: any) => `${m.id}:${m.content}:${(m.receipts || []).map((r: any) => r.status).join(",")}:${(m.reactions || []).length}:${m.isDeleted}`).join("|");
+            const prevSig = prev.map((m: any) => `${m.id}:${m.content}:${m.latitude ?? ""}:${m.longitude ?? ""}:${m.isLiveEnded ? 1 : 0}:${m.poll?.totalVotes ?? 0}:${(m.receipts || []).map((r: any) => r.status).join(",")}:${(m.reactions || []).length}:${m.isDeleted}`).join("|");
+            const nextSig = merged.map((m: any) => `${m.id}:${m.content}:${m.latitude ?? ""}:${m.longitude ?? ""}:${m.isLiveEnded ? 1 : 0}:${m.poll?.totalVotes ?? 0}:${(m.receipts || []).map((r: any) => r.status).join(",")}:${(m.reactions || []).length}:${m.isDeleted}`).join("|");
             return prevSig === nextSig ? prev : merged;
           });
           // Confirm delivery to server relay once safely persisted in IndexedDB
@@ -1539,11 +1546,22 @@ export default function ChatWindow({
       socket.emit("join_conversation", chat.id);
     }
 
-    // Serverless polling sync: when Socket.IO is disconnected, poll messages, typing & receipts every 2.5s
+    // Serverless polling sync: when Socket.IO is disconnected (or on Vercel multi-lambda), poll messages, live locations, typing & receipts every 2.5s
+    const isVercelHost = typeof window !== "undefined" && window.location.hostname.endsWith(".vercel.app");
     const pollInterval = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
-      if (!socket || !socket.connected) {
+      if (isVercelHost || !socket || !socket.connected) {
         fetchMessages();
+        fetch(`${API_URL}/api/location/chat/${chat.id}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data) => {
+            if (data?.sessions && Array.isArray(data.sessions)) {
+              setActiveLiveSessions(data.sessions);
+            }
+          })
+          .catch(() => {});
       }
     }, 2500);
 
@@ -2058,7 +2076,7 @@ export default function ChatWindow({
             socket.emit("location:update", payload);
           } else if (token) {
             try {
-              const res = await fetch(`${API_URL}/location/live/${sessionId}/update`, {
+              const res = await fetch(`${API_URL}/api/location/live/${sessionId}/update`, {
                 method: "POST",
                 headers: {
                   "Content-Type": "application/json",
@@ -2088,7 +2106,7 @@ export default function ChatWindow({
       if (socket && socket.connected) {
         socket.emit("location:stop", { sessionId, messageId });
       } else if (token) {
-        await fetch(`${API_URL}/location/live/stop`, {
+        await fetch(`${API_URL}/api/location/live/stop`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -2146,7 +2164,7 @@ export default function ChatWindow({
         }
       }
 
-      const res = await fetch(`${API_URL}/location/request/${requestId}/respond`, {
+      const res = await fetch(`${API_URL}/api/location/request/${requestId}/respond`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -2173,7 +2191,7 @@ export default function ChatWindow({
   // Sync active live locations for chat on open & clean up geolocation watch on chat switch/unmount
   useEffect(() => {
     if (!chat?.id || !token) return;
-    fetch(`${API_URL}/location/chat/${chat.id}`, {
+    fetch(`${API_URL}/api/location/chat/${chat.id}`, {
       headers: { Authorization: `Bearer ${token}` },
     })
       .then((r) => (r.ok ? r.json() : null))
@@ -4885,7 +4903,7 @@ export default function ChatWindow({
         isDark={theme !== "light"}
         onSendCurrent={async (coords) => {
           if (!chat || !token) return;
-          const res = await fetch(`${API_URL}/location/current`, {
+          const res = await fetch(`${API_URL}/api/location/current`, {
             method: "POST",
             headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
             body: JSON.stringify({ chatId: chat.id, ...coords }),
@@ -4898,7 +4916,7 @@ export default function ChatWindow({
         }}
         onStartLive={async (params) => {
           if (!chat || !token) return;
-          const res = await fetch(`${API_URL}/location/live/start`, {
+          const res = await fetch(`${API_URL}/api/location/live/start`, {
             method: "POST",
             headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
             body: JSON.stringify({ chatId: chat.id, ...params }),
@@ -4915,7 +4933,7 @@ export default function ChatWindow({
         }}
         onRequestLocation={async (note) => {
           if (!chat || !token) return;
-          const res = await fetch(`${API_URL}/location/request`, {
+          const res = await fetch(`${API_URL}/api/location/request`, {
             method: "POST",
             headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
             body: JSON.stringify({ chatId: chat.id, note }),
@@ -4932,6 +4950,7 @@ export default function ChatWindow({
       <LiveLocationMapModal
         open={mapModalState.open}
         onClose={() => setMapModalState((s) => ({ ...s, open: false }))}
+        chatId={chat?.id}
         chatName={chat?.name || chat?.participants?.find((p) => p.user.id !== user?.id)?.user.username || "Chat"}
         isLiveMode={mapModalState.isLiveMode}
         initialLat={mapModalState.lat}
@@ -4951,7 +4970,7 @@ export default function ChatWindow({
         onClose={() => setShowPollModal(false)}
         onCreatePoll={async (payload) => {
           if (!chat || !token) return;
-          const res = await fetch(`${API_URL}/polls`, {
+          const res = await fetch(`${API_URL}/api/polls`, {
             method: "POST",
             headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
             body: JSON.stringify({ chatId: chat.id, ...payload }),
@@ -4959,7 +4978,8 @@ export default function ChatWindow({
           const data = await res.json();
           if (!res.ok) throw new Error(data.message || "Failed to create poll");
           if (data.message) {
-            setMessages((prev) => (prev.some((m) => m.id === data.message.id) ? prev : [...prev, data.message]));
+            const msgWithPoll = data.poll ? { ...data.message, poll: data.poll } : data.message;
+            setMessages((prev) => (prev.some((m) => m.id === msgWithPoll.id) ? prev : [...prev, msgWithPoll]));
           }
         }}
       />
@@ -4970,9 +4990,10 @@ export default function ChatWindow({
         onClose={() => setViewingPoll(null)}
         poll={viewingPoll}
         currentUserId={user?.id || ""}
+        token={token}
         onEditQuestion={async (pollId, question) => {
           if (!token) return;
-          const res = await fetch(`${API_URL}/polls/${pollId}/question`, {
+          const res = await fetch(`${API_URL}/api/polls/${pollId}/question`, {
             method: "PATCH",
             headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
             body: JSON.stringify({ question }),
@@ -4992,7 +5013,7 @@ export default function ChatWindow({
         }}
         onClosePoll={async (pollId) => {
           if (!token) return;
-          const res = await fetch(`${API_URL}/polls/${pollId}/close`, {
+          const res = await fetch(`${API_URL}/api/polls/${pollId}/close`, {
             method: "POST",
             headers: { Authorization: `Bearer ${token}` },
           });
@@ -5011,7 +5032,7 @@ export default function ChatWindow({
         }}
         onDeletePoll={async (pollId, scope) => {
           if (!token) return;
-          const res = await fetch(`${API_URL}/polls/${pollId}?scope=${scope}`, {
+          const res = await fetch(`${API_URL}/api/polls/${pollId}?scope=${scope}`, {
             method: "DELETE",
             headers: { Authorization: `Bearer ${token}` },
           });

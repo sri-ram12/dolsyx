@@ -31,6 +31,7 @@ export interface LiveSessionInfo {
 interface LiveLocationMapModalProps {
   open: boolean;
   onClose: () => void;
+  chatId?: string;
   chatName: string;
   isLiveMode: boolean;
   initialLat: number;
@@ -55,6 +56,7 @@ function escapeHtml(raw: string): string {
 export default function LiveLocationMapModal({
   open,
   onClose,
+  chatId,
   chatName,
   isLiveMode,
   initialLat,
@@ -78,6 +80,10 @@ export default function LiveLocationMapModal({
   const [stopping, setStopping] = useState(false);
   const [resolvedArea, setResolvedArea] = useState<string>("");
   const [trailPoints, setTrailPoints] = useState<[number, number][]>([]);
+  const [polledSessions, setPolledSessions] = useState<LiveSessionInfo[] | null>(null);
+
+  const effectiveSessions =
+    polledSessions && polledSessions.length > 0 ? polledSessions : sessions;
 
   useEffect(() => {
     setSelectedSessionId(focusSessionId || null);
@@ -120,46 +126,75 @@ export default function LiveLocationMapModal({
     };
   }, [open, initialLat, initialLng, isDark]);
 
-  // Fetch initial trail & resolved area
+  // Fetch initial + live-polling trail, active sessions & resolved area (crucial for Vercel serverless)
   useEffect(() => {
     if (!open || !token) return;
-    const targetLat = initialLat;
-    const targetLng = initialLng;
-    fetch(`${API_URL}/location/places/reverse?lat=${targetLat}&lng=${targetLng}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (d?.subtitle || d?.title) setResolvedArea(d.subtitle || d.title);
-      })
-      .catch(() => {});
+    let cancelled = false;
 
-    const sid = focusSessionId || sessions[0]?.id;
-    if (isLiveMode && sid) {
-      fetch(`${API_URL}/location/session/${sid}/trail`, {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => {
-          if (Array.isArray(d?.trail)) {
-            setTrailPoints(
-              d.trail
-                .filter((p: any) => typeof p.latitude === "number" && typeof p.longitude === "number")
-                .map((p: any) => [p.latitude, p.longitude] as [number, number])
-            );
+    const syncLive = async () => {
+      try {
+        if (isLiveMode && chatId) {
+          const chatRes = await fetch(`${API_URL}/api/location/chat/${chatId}`, {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (chatRes.ok && !cancelled) {
+            const cData = await chatRes.json();
+            if (Array.isArray(cData?.sessions)) {
+              setPolledSessions(cData.sessions);
+            }
           }
-        })
-        .catch(() => {});
-    }
-  }, [open, isLiveMode, focusSessionId, token, initialLat, initialLng]);
+        }
+
+        const activeTarget =
+          (polledSessions || sessions).find((s) => (s.id || s.sessionId) === selectedSessionId) ||
+          (polledSessions || sessions)[0];
+        const targetLat = activeTarget?.latitude ?? initialLat;
+        const targetLng = activeTarget?.longitude ?? initialLng;
+
+        const revRes = await fetch(
+          `${API_URL}/api/location/places/reverse?lat=${targetLat}&lng=${targetLng}`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        if (revRes.ok && !cancelled) {
+          const d = await revRes.json();
+          if (d?.subtitle || d?.title) setResolvedArea(d.subtitle || d.title);
+        }
+
+        const sid = selectedSessionId || focusSessionId || activeTarget?.id || sessions[0]?.id;
+        if (isLiveMode && sid) {
+          const trailRes = await fetch(`${API_URL}/api/location/session/${sid}/trail`, {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (trailRes.ok && !cancelled) {
+            const d = await trailRes.json();
+            if (Array.isArray(d?.trail)) {
+              setTrailPoints(
+                d.trail
+                  .filter((p: any) => typeof p.latitude === "number" && typeof p.longitude === "number")
+                  .map((p: any) => [p.latitude, p.longitude] as [number, number])
+              );
+            }
+          }
+        }
+      } catch {}
+    };
+
+    syncLive();
+    if (!isLiveMode) return () => { cancelled = true; };
+    const interval = setInterval(syncLive, 4000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [open, isLiveMode, chatId, focusSessionId, selectedSessionId, token, initialLat, initialLng]);
 
   useEffect(() => {
     const map = mapRef.current;
     if (!open || !map) return;
 
     const activeList =
-      isLiveMode && sessions.length > 0
-        ? sessions.filter((s) => s.latitude !== null && s.longitude !== null && s.status === "ACTIVE")
+      isLiveMode && effectiveSessions.length > 0
+        ? effectiveSessions.filter((s) => s.latitude !== null && s.longitude !== null && s.status === "ACTIVE")
         : [
             {
               id: "static_pin",
@@ -282,7 +317,7 @@ export default function LiveLocationMapModal({
 
   if (!open) return null;
 
-  const activeSessions = sessions.filter((s) => s.status === "ACTIVE");
+  const activeSessions = effectiveSessions.filter((s) => s.status === "ACTIVE");
   const focused =
     activeSessions.find((s) => (s.id || s.sessionId) === selectedSessionId) ||
     activeSessions[0] ||

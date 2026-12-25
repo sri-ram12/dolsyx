@@ -13,11 +13,13 @@ import { useToast } from "@/context/toast-context";
 import { Chat } from "./chat-sidebar";
 import GroupProfileModal from "./group-profile-modal";
 import WallpaperModal from "./wallpaper-modal";
-import LocationShareModal from "./location-share-modal";
 import CreatePollModal from "./create-poll-modal";
 import ViewPollVotesModal from "./view-poll-votes-modal";
 import type { LiveSessionInfo } from "./live-location-map-modal";
 
+const LocationShareModal = dynamic(() => import("./location-share-modal"), {
+  ssr: false,
+});
 const LiveLocationMapModal = dynamic(() => import("./live-location-map-modal"), {
   ssr: false,
 });
@@ -4879,6 +4881,8 @@ export default function ChatWindow({
       <LocationShareModal
         open={showLocationModal}
         onClose={() => setShowLocationModal(false)}
+        token={token}
+        isDark={theme !== "light"}
         onSendCurrent={async (coords) => {
           if (!chat || !token) return;
           const res = await fetch(`${API_URL}/location/current`, {
@@ -4936,6 +4940,8 @@ export default function ChatWindow({
         focusSessionId={mapModalState.focusSessionId}
         sessions={activeLiveSessions}
         currentUserId={user?.id || ""}
+        token={token}
+        isDark={theme !== "light"}
         onStopSharing={handleStopLiveSharing}
       />
 

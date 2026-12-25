@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { X, Navigation, Square, Plus, Minus, LocateFixed, Users } from "lucide-react";
+import { API_URL } from "@/context/auth-context";
 
 export interface LiveSessionInfo {
   id: string;
@@ -38,6 +39,8 @@ interface LiveLocationMapModalProps {
   focusSessionId?: string | null;
   sessions: LiveSessionInfo[];
   currentUserId: string;
+  token?: string | null;
+  isDark?: boolean;
   onStopSharing: (sessionId?: string, messageId?: string) => Promise<void>;
 }
 
@@ -60,16 +63,21 @@ export default function LiveLocationMapModal({
   focusSessionId,
   sessions,
   currentUserId,
+  token,
+  isDark = true,
   onStopSharing,
 }: LiveLocationMapModalProps) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markersRef = useRef<Map<string, L.Marker>>(new Map());
   const circlesRef = useRef<Map<string, L.Circle>>(new Map());
+  const trailLineRef = useRef<L.Polyline | null>(null);
 
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(focusSessionId || null);
   const [tick, setTick] = useState(0);
   const [stopping, setStopping] = useState(false);
+  const [resolvedArea, setResolvedArea] = useState<string>("");
+  const [trailPoints, setTrailPoints] = useState<[number, number][]>([]);
 
   useEffect(() => {
     setSelectedSessionId(focusSessionId || null);
@@ -90,8 +98,13 @@ export default function LiveLocationMapModal({
       zoomControl: false,
     });
 
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: "&copy; OpenStreetMap contributors",
+    const tileUrl = isDark
+      ? "https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
+      : "https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png";
+
+    L.tileLayer(tileUrl, {
+      attribution: "&copy; OpenStreetMap &copy; CARTO",
+      subdomains: "abcd",
       maxZoom: 19,
     }).addTo(map);
 
@@ -100,10 +113,45 @@ export default function LiveLocationMapModal({
     return () => {
       markersRef.current.clear();
       circlesRef.current.clear();
+      trailLineRef.current?.remove();
+      trailLineRef.current = null;
       map.remove();
       mapRef.current = null;
     };
-  }, [open, initialLat, initialLng]);
+  }, [open, initialLat, initialLng, isDark]);
+
+  // Fetch initial trail & resolved area
+  useEffect(() => {
+    if (!open || !token) return;
+    const targetLat = initialLat;
+    const targetLng = initialLng;
+    fetch(`${API_URL}/location/places/reverse?lat=${targetLat}&lng=${targetLng}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.subtitle || d?.title) setResolvedArea(d.subtitle || d.title);
+      })
+      .catch(() => {});
+
+    const sid = focusSessionId || sessions[0]?.id;
+    if (isLiveMode && sid) {
+      fetch(`${API_URL}/location/session/${sid}/trail`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (Array.isArray(d?.trail)) {
+            setTrailPoints(
+              d.trail
+                .filter((p: any) => typeof p.latitude === "number" && typeof p.longitude === "number")
+                .map((p: any) => [p.latitude, p.longitude] as [number, number])
+            );
+          }
+        })
+        .catch(() => {});
+    }
+  }, [open, isLiveMode, focusSessionId, token, initialLat, initialLng]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -135,6 +183,16 @@ export default function LiveLocationMapModal({
       const avatar = s.user?.avatarUrl;
       const isSelected = key === selectedSessionId || activeList.length === 1;
       const borderColor = s.status === "ACTIVE" ? "#00A884" : "#6366f1";
+
+      if (isSelected && isLiveMode && s.status === "ACTIVE") {
+        setTrailPoints((prev) => {
+          const last = prev[prev.length - 1];
+          if (!last || Math.abs(last[0] - s.latitude!) > 1e-5 || Math.abs(last[1] - s.longitude!) > 1e-5) {
+            return [...prev, [s.latitude!, s.longitude!]];
+          }
+          return prev;
+        });
+      }
 
       const html = `
         <div style="display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-90%);">
@@ -206,6 +264,22 @@ export default function LiveLocationMapModal({
     }
   }, [open, sessions, isLiveMode, initialLat, initialLng, initialTitle, chatName, selectedSessionId]);
 
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!open || !map) return;
+    if (trailPoints.length >= 2) {
+      if (trailLineRef.current) {
+        trailLineRef.current.setLatLngs(trailPoints);
+      } else {
+        trailLineRef.current = L.polyline(trailPoints, {
+          color: "#00A884",
+          weight: 4,
+          opacity: 0.85,
+        }).addTo(map);
+      }
+    }
+  }, [open, trailPoints]);
+
   if (!open) return null;
 
   const activeSessions = sessions.filter((s) => s.status === "ACTIVE");
@@ -235,7 +309,6 @@ export default function LiveLocationMapModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-6">
       <div className="relative w-full max-w-4xl h-[84vh] rounded-2xl overflow-hidden bg-[var(--theme-bg-chat)] border border-[var(--theme-border-color)] shadow-2xl flex flex-col">
-        {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 bg-[var(--theme-bg-sidebar)] border-b border-[var(--theme-border-color)]">
           <div>
             <h3 className="font-bold text-[var(--theme-text-primary)] text-base">
@@ -251,11 +324,9 @@ export default function LiveLocationMapModal({
           </button>
         </div>
 
-        {/* Interactive Leaflet Map */}
         <div className="relative flex-1 min-h-0">
           <div ref={mapContainerRef} className="w-full h-full z-0" />
 
-          {/* Zoom & Recenter */}
           <div className="absolute right-3 top-3 z-[400] flex flex-col gap-2">
             <button
               onClick={() => mapRef.current?.zoomIn()}
@@ -281,7 +352,6 @@ export default function LiveLocationMapModal({
           </div>
         </div>
 
-        {/* Multi-participant switcher & Status bar */}
         <div className="p-4 bg-[var(--theme-bg-sidebar)] border-t border-[var(--theme-border-color)] space-y-3">
           {activeSessions.length > 1 && (
             <div className="flex items-center gap-2 overflow-x-auto pb-1">
@@ -312,30 +382,26 @@ export default function LiveLocationMapModal({
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span className="font-bold text-sm text-[var(--theme-text-primary)]">{dispName}</span>
                 {isLiveMode && (
                   <span
                     className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                      focused
-                        ? "bg-emerald-500/20 text-emerald-400"
-                        : "bg-rose-500/20 text-rose-400"
+                      focused ? "bg-emerald-500/20 text-emerald-400" : "bg-rose-500/20 text-rose-400"
                     }`}
                   >
                     {remainingLabel}
                   </span>
                 )}
               </div>
+              {resolvedArea && (
+                <p className="text-xs font-medium text-[var(--theme-text-primary)] truncate">{resolvedArea}</p>
+              )}
               <p className="text-xs text-[var(--theme-text-secondary)]">
                 {dispLat.toFixed(5)}, {dispLng.toFixed(5)}
                 {dispAcc ? ` • Accuracy ±${Math.round(dispAcc)}m` : ""}
-                {focused?.lastUpdatedAt
-                  ? ` • Updated ${new Date(focused.lastUpdatedAt).toLocaleTimeString([], {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}`
-                  : ""}
+                {focused?.speed && focused.speed > 0.5 ? ` • ${Math.round(focused.speed * 3.6)} km/h` : ""}
               </p>
             </div>
 

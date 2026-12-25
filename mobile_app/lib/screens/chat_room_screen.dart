@@ -38,7 +38,7 @@ import 'wallpaper_settings_screen.dart';
 import 'group_settings_screen.dart';
 import 'whatsapp_media_picker_screen.dart';
 import '../services/live_location_service.dart';
-import 'location_picker_sheet.dart';
+import 'send_location_screen.dart';
 import 'create_poll_sheet.dart';
 import 'package:flutter/gestures.dart';
 import 'verify_safety_number_screen.dart';
@@ -3934,13 +3934,13 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
   }
 
   void _showLocationOptions() {
-    showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => LocationPickerSheet(
-        chatId: widget.conversationId,
-        targetUserId: widget.remoteUser?['id']?.toString(),
+    Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SendLocationScreen(
+          chatId: widget.conversationId,
+          targetUserId: widget.remoteUser?['id']?.toString(),
+        ),
       ),
     ).then((sent) {
       if (sent == true && mounted) {

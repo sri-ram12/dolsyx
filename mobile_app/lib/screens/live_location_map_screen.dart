@@ -5,6 +5,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../providers/auth_provider.dart';
+import '../providers/theme_provider.dart';
 import '../services/api_service.dart';
 import '../services/live_location_service.dart';
 import '../theme/app_theme.dart';
@@ -52,11 +53,14 @@ class _LiveLocationMapScreenState extends State<LiveLocationMapScreen>
   double _zoom = 16.0;
   bool _followSelected = true;
 
-  // Smooth interpolation state
+  // Smooth interpolation state & movement trail
   late AnimationController _markerAnimCtrl;
   LatLng _fromLatLng = const LatLng(0, 0);
   LatLng _toLatLng = const LatLng(0, 0);
   LatLng _currentLatLng = const LatLng(0, 0);
+  List<LatLng> _trailPoints = [];
+  String? _resolvedArea;
+  DateTime? _lastReverseAt;
 
   @override
   void initState() {
@@ -80,6 +84,7 @@ class _LiveLocationMapScreenState extends State<LiveLocationMapScreen>
       });
 
     LiveLocationService.instance.addListener(_onServiceUpdated);
+    _loadInitialTrailAndArea();
     if (widget.isLiveMode) {
       LiveLocationService.instance.fetchChatActiveLocations(widget.chatId);
       _tickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -90,6 +95,32 @@ class _LiveLocationMapScreenState extends State<LiveLocationMapScreen>
           LiveLocationService.instance.fetchChatActiveLocations(widget.chatId);
         }
       });
+    }
+  }
+
+  Future<void> _loadInitialTrailAndArea() async {
+    final addr = await LiveLocationService.instance.reverseGeocode(
+      widget.initialLatitude,
+      widget.initialLongitude,
+    );
+    if (mounted) {
+      setState(() {
+        _resolvedArea = (addr['subtitle'] ?? addr['title'])?.toString();
+      });
+    }
+    if (widget.isLiveMode) {
+      final sid = _selectedSessionId ?? _resolveFocusedSession()?['id']?.toString();
+      if (sid != null && sid.isNotEmpty) {
+        final rawTrail = await LiveLocationService.instance.getSessionTrail(sid);
+        if (mounted && rawTrail.isNotEmpty) {
+          setState(() {
+            _trailPoints = rawTrail
+                .where((p) => p['latitude'] is num && p['longitude'] is num)
+                .map((p) => LatLng((p['latitude'] as num).toDouble(), (p['longitude'] as num).toDouble()))
+                .toList();
+          });
+        }
+      }
     }
   }
 
@@ -105,11 +136,24 @@ class _LiveLocationMapScreenState extends State<LiveLocationMapScreen>
             (next.longitude - _toLatLng.longitude).abs() > 1e-6) {
           _fromLatLng = _currentLatLng;
           _toLatLng = next;
+          if (_trailPoints.isEmpty ||
+              (_trailPoints.last.latitude - next.latitude).abs() > 1e-5 ||
+              (_trailPoints.last.longitude - next.longitude).abs() > 1e-5) {
+            _trailPoints = [..._trailPoints, next];
+          }
           _markerAnimCtrl.forward(from: 0);
           if (_followSelected) {
             try {
               _mapController.move(next, _zoom);
             } catch (_) {}
+          }
+          if (_lastReverseAt == null || DateTime.now().difference(_lastReverseAt!).inSeconds >= 12) {
+            _lastReverseAt = DateTime.now();
+            LiveLocationService.instance.reverseGeocode(lat, lng).then((addr) {
+              if (mounted) {
+                setState(() => _resolvedArea = (addr['subtitle'] ?? addr['title'])?.toString());
+              }
+            });
           }
         }
       }
@@ -320,9 +364,22 @@ class _LiveLocationMapScreenState extends State<LiveLocationMapScreen>
             ),
             children: [
               TileLayer(
-                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                urlTemplate: Provider.of<ThemeProvider>(context).currentTheme.isDark
+                    ? 'https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png'
+                    : 'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+                subdomains: const ['a', 'b', 'c', 'd'],
                 userAgentPackageName: 'com.dolsyx.mobile_app',
               ),
+              if (_trailPoints.length >= 2)
+                PolylineLayer(
+                  polylines: [
+                    Polyline(
+                      points: _trailPoints,
+                      color: const Color(0xFF00A884),
+                      strokeWidth: 4.0,
+                    ),
+                  ],
+                ),
               if (circles.isNotEmpty) CircleLayer(circles: circles),
               MarkerLayer(markers: markers),
             ],
@@ -482,12 +539,24 @@ class _LiveLocationMapScreenState extends State<LiveLocationMapScreen>
                                   ],
                                 ),
                                 const SizedBox(height: 3),
+                                if (_resolvedArea != null && _resolvedArea!.isNotEmpty)
+                                  Text(
+                                    _resolvedArea!,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      color: AppTheme.textPrimary,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
                                 Text(
                                   [
                                     if (widget.isLiveMode)
                                       _formatUpdatedAgo(focused?['lastUpdatedAt']?.toString()),
                                     if (activeAcc != null) 'Accuracy ±${activeAcc.round()}m',
-                                    '${activeLat.toStringAsFixed(5)}, ${activeLng.toStringAsFixed(5)}',
+                                    if (focused?['speed'] is num && (focused!['speed'] as num) > 0.5)
+                                      '${((focused['speed'] as num) * 3.6).toStringAsFixed(0)} km/h',
                                   ].join(' • '),
                                   style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                                 ),

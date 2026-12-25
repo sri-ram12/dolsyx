@@ -325,3 +325,53 @@ export const respondLocationRequestRest = async (req: AuthRequest, res: Response
     handleError(res, err);
   }
 };
+
+export const getLocationSessionTrailRest = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const userId = req.user!.id;
+    const sessionId = req.params["sessionId"] as string;
+    const trail = await locationService.getLocationSessionTrail({ userId, sessionId });
+    res.status(200).json({ trail });
+  } catch (err) {
+    handleError(res, err);
+  }
+};
+
+export const reverseGeocodeRest = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const lat = Number(req.query["lat"]);
+    const lng = Number(req.query["lng"]);
+    const address = await locationService.reverseGeocodeCoords(lat, lng);
+    res.status(200).json(address);
+  } catch (err) {
+    handleError(res, err);
+  }
+};
+
+export const getNearbyPlacesRest = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const lat = Number(req.query["lat"]);
+    const lng = Number(req.query["lng"]);
+    const radius = req.query["radius"] ? Number(req.query["radius"]) : 1200;
+    const places = await locationService.getNearbyPlaces(lat, lng, radius);
+    res.status(200).json({ places });
+  } catch (err) {
+    handleError(res, err);
+  }
+};
+
+export const searchPlacesRest = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const q = String(req.query["q"] || "");
+    const lat = req.query["lat"] !== undefined ? Number(req.query["lat"]) : undefined;
+    const lng = req.query["lng"] !== undefined ? Number(req.query["lng"]) : undefined;
+    const places = await locationService.searchPlaces(
+      q,
+      lat !== undefined && Number.isFinite(lat) ? lat : undefined,
+      lng !== undefined && Number.isFinite(lng) ? lng : undefined
+    );
+    res.status(200).json({ places });
+  } catch (err) {
+    handleError(res, err);
+  }
+};

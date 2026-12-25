@@ -708,4 +708,107 @@ class LiveLocationService extends ChangeNotifier {
             math.sin(dLon / 2);
     return 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a));
   }
+
+  Future<Map<String, dynamic>> reverseGeocode(double lat, double lng) async {
+    try {
+      final token = await ApiService().getToken();
+      if (token == null) {
+        return {
+          'title': 'Pinned Location',
+          'subtitle': '${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}',
+        };
+      }
+      final res = await ApiService.client
+          .get(
+            Uri.parse('${ApiService.baseUrl}/location/places/reverse?lat=$lat&lng=$lng'),
+            headers: ApiService.authHeaders(token),
+          )
+          .timeout(const Duration(seconds: 7));
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        return _decodeResponseJson(res, 'Failed to resolve address');
+      }
+    } catch (_) {}
+    return {
+      'title': 'Pinned Location',
+      'subtitle': '${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}',
+    };
+  }
+
+  Future<List<Map<String, dynamic>>> getNearbyPlaces(
+    double lat,
+    double lng, {
+    int radiusMeters = 1200,
+  }) async {
+    try {
+      final token = await ApiService().getToken();
+      if (token == null) return const [];
+      final res = await ApiService.client
+          .get(
+            Uri.parse(
+              '${ApiService.baseUrl}/location/places/nearby?lat=$lat&lng=$lng&radius=$radiusMeters',
+            ),
+            headers: ApiService.authHeaders(token),
+          )
+          .timeout(const Duration(seconds: 9));
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        final decoded = _decodeResponseJson(res, 'Failed to load nearby places');
+        final raw = decoded['places'];
+        if (raw is List) {
+          return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        }
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<List<Map<String, dynamic>>> searchPlaces(
+    String query, {
+    double? nearLat,
+    double? nearLng,
+  }) async {
+    final clean = query.trim();
+    if (clean.length < 2) return const [];
+    try {
+      final token = await ApiService().getToken();
+      if (token == null) return const [];
+      final near = (nearLat != null && nearLng != null) ? '&lat=$nearLat&lng=$nearLng' : '';
+      final res = await ApiService.client
+          .get(
+            Uri.parse(
+              '${ApiService.baseUrl}/location/places/search?q=${Uri.encodeQueryComponent(clean)}$near',
+            ),
+            headers: ApiService.authHeaders(token),
+          )
+          .timeout(const Duration(seconds: 8));
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        final decoded = _decodeResponseJson(res, 'Failed to search places');
+        final raw = decoded['places'];
+        if (raw is List) {
+          return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        }
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<List<Map<String, dynamic>>> getSessionTrail(String sessionId) async {
+    try {
+      final token = await ApiService().getToken();
+      if (token == null) return const [];
+      final res = await ApiService.client
+          .get(
+            Uri.parse('${ApiService.baseUrl}/location/session/$sessionId/trail'),
+            headers: ApiService.authHeaders(token),
+          )
+          .timeout(const Duration(seconds: 8));
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        final decoded = _decodeResponseJson(res, 'Failed to fetch location trail');
+        final raw = decoded['trail'];
+        if (raw is List) {
+          return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        }
+      }
+    } catch (_) {}
+    return const [];
+  }
 }

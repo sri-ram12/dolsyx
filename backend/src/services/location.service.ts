@@ -1123,3 +1123,335 @@ export async function expireOverdueAndPruneLocations() {
     prunedUpdateCount: pruned.count,
   };
 }
+
+// ─── Places, Reverse Geocoding & Movement Trail Helpers ──────────────────────
+
+export interface PlaceSuggestion {
+  id: string;
+  name: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+  category: string;
+  distanceMeters: number | null;
+}
+
+const reverseCache = new Map<string, { value: any; expiresAt: number }>();
+const nearbyCache = new Map<string, { value: PlaceSuggestion[]; expiresAt: number }>();
+const searchCache = new Map<string, { value: PlaceSuggestion[]; expiresAt: number }>();
+
+export async function getLocationSessionTrail(params: { userId: string; sessionId: string }) {
+  const { userId, sessionId } = params;
+  const session = await prisma.locationSharing.findUnique({
+    where: { id: sessionId },
+    select: { id: true, chatId: true },
+  });
+  if (!session) {
+    throw new DomainError("Live location session not found", 404, "SESSION_NOT_FOUND");
+  }
+  await verifyChatParticipationAndBlocks(session.chatId, userId);
+
+  const updates = await prisma.locationUpdate.findMany({
+    where: { sessionId },
+    orderBy: { timestamp: "asc" },
+    take: 150,
+    select: {
+      latitude: true,
+      longitude: true,
+      accuracy: true,
+      speed: true,
+      heading: true,
+      timestamp: true,
+    },
+  });
+
+  return updates.map((u) => ({
+    latitude: u.latitude,
+    longitude: u.longitude,
+    accuracy: u.accuracy,
+    speed: u.speed,
+    heading: u.heading,
+    timestamp: u.timestamp.toISOString(),
+  }));
+}
+
+export async function reverseGeocodeCoords(latitude: number, longitude: number) {
+  const coords = validateCoordinates(latitude, longitude);
+  const cacheKey = `${coords.latitude.toFixed(4)},${coords.longitude.toFixed(4)}`;
+  const cached = reverseCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+
+  const googleKey = process.env.GOOGLE_MAPS_API_KEY;
+  if (googleKey) {
+    try {
+      const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${coords.latitude},${coords.longitude}&key=${encodeURIComponent(googleKey)}`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+      if (res.ok) {
+        const data: any = await res.json();
+        const first = data?.results?.[0];
+        if (first) {
+          const components: any[] = first.address_components || [];
+          const pick = (t: string) => components.find((c) => c.types?.includes(t))?.long_name || "";
+          const value = {
+            displayName: first.formatted_address,
+            title: pick("premise") || pick("neighborhood") || pick("sublocality_level_1") || pick("route") || "Selected Location",
+            subtitle: first.formatted_address,
+            road: pick("route"),
+            area: pick("sublocality_level_1") || pick("neighborhood"),
+            city: pick("locality") || pick("administrative_area_level_2"),
+          };
+          reverseCache.set(cacheKey, { value, expiresAt: Date.now() + 10 * 60_000 });
+          return value;
+        }
+      }
+    } catch {
+      // Fallback to OpenStreetMap Nominatim cleanly
+    }
+  }
+
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${coords.latitude}&lon=${coords.longitude}&zoom=18&addressdetails=1`;
+    const res = await fetch(url, {
+      headers: { "User-Agent": "DOLSYX-Messaging/1.0 (https://dolsyx.vercel.app)" },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (res.ok) {
+      const data: any = await res.json();
+      const addr = data?.address || {};
+      const areaParts = [
+        data?.name,
+        addr.road,
+        addr.neighbourhood || addr.suburb || addr.quarter,
+        addr.village || addr.town || addr.city || addr.county,
+      ].filter((p, idx, arr) => Boolean(p) && arr.indexOf(p) === idx);
+
+      const title =
+        data?.name ||
+        addr.neighbourhood ||
+        addr.suburb ||
+        addr.road ||
+        addr.village ||
+        addr.city ||
+        "Pinned Location";
+      const subtitle =
+        areaParts.join(", ") ||
+        data?.display_name ||
+        `${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)}`;
+
+      const value = {
+        displayName: data?.display_name || subtitle,
+        title: String(title),
+        subtitle,
+        road: addr.road || "",
+        area: addr.neighbourhood || addr.suburb || addr.quarter || "",
+        city: addr.city || addr.town || addr.village || "",
+      };
+      reverseCache.set(cacheKey, { value, expiresAt: Date.now() + 10 * 60_000 });
+      return value;
+    }
+  } catch {
+    // Non-blocking fallback
+  }
+
+  return {
+    displayName: `${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)}`,
+    title: "Pinned Location",
+    subtitle: `${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)}`,
+    road: "",
+    area: "",
+    city: "",
+  };
+}
+
+export async function getNearbyPlaces(
+  latitude: number,
+  longitude: number,
+  radiusMeters = 1200
+): Promise<PlaceSuggestion[]> {
+  const coords = validateCoordinates(latitude, longitude);
+  const clampedRadius = Math.min(Math.max(Number(radiusMeters) || 1200, 200), 5000);
+  const cacheKey = `${coords.latitude.toFixed(3)},${coords.longitude.toFixed(3)},${clampedRadius}`;
+  const cached = nearbyCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+
+  const googleKey = process.env.GOOGLE_MAPS_API_KEY;
+  if (googleKey) {
+    try {
+      const url = `https://maps.googleapis.com/maps/api/place/nearbysearch/json?location=${coords.latitude},${coords.longitude}&radius=${clampedRadius}&key=${encodeURIComponent(googleKey)}`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
+      if (res.ok) {
+        const data: any = await res.json();
+        const places: PlaceSuggestion[] = (data?.results || []).slice(0, 20).map((r: any) => {
+          const pLat = r.geometry?.location?.lat;
+          const pLng = r.geometry?.location?.lng;
+          return {
+            id: String(r.place_id || randomUUID()),
+            name: String(r.name || "Place"),
+            address: String(r.vicinity || r.formatted_address || ""),
+            latitude: Number(pLat),
+            longitude: Number(pLng),
+            category: String((r.types && r.types[0]) || "place"),
+            distanceMeters:
+              typeof pLat === "number" && typeof pLng === "number"
+                ? Math.round(haversineMeters(coords.latitude, coords.longitude, pLat, pLng))
+                : null,
+          };
+        });
+        if (places.length > 0) {
+          places.sort((a, b) => (a.distanceMeters ?? 99999) - (b.distanceMeters ?? 99999));
+          nearbyCache.set(cacheKey, { value: places, expiresAt: Date.now() + 5 * 60_000 });
+          return places;
+        }
+      }
+    } catch {
+      // Fallback to Overpass below
+    }
+  }
+
+  try {
+    const query = `[out:json][timeout:6];(node(around:${clampedRadius},${coords.latitude},${coords.longitude})["name"]["amenity"];node(around:${clampedRadius},${coords.latitude},${coords.longitude})["name"]["shop"];node(around:${clampedRadius},${coords.latitude},${coords.longitude})["name"]["tourism"];node(around:${clampedRadius},${coords.latitude},${coords.longitude})["name"]["highway"="bus_stop"];way(around:${clampedRadius},${coords.latitude},${coords.longitude})["name"]["amenity"];);out center 25;`;
+    const res = await fetch("https://overpass-api.de/api/interpreter", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: `data=${encodeURIComponent(query)}`,
+      signal: AbortSignal.timeout(6500),
+    });
+    if (res.ok) {
+      const data: any = await res.json();
+      const seen = new Set<string>();
+      const list: PlaceSuggestion[] = [];
+      for (const el of data?.elements || []) {
+        const pLat = el.lat ?? el.center?.lat;
+        const pLng = el.lon ?? el.center?.lon;
+        const name = el.tags?.name;
+        if (!name || typeof pLat !== "number" || typeof pLng !== "number") continue;
+        const dedup = `${name.toLowerCase()}_${pLat.toFixed(4)}`;
+        if (seen.has(dedup)) continue;
+        seen.add(dedup);
+        const tags = el.tags || {};
+        const category =
+          tags.amenity || tags.shop || tags.tourism || (tags.highway === "bus_stop" ? "bus_stop" : "place");
+        const addrParts = [tags["addr:street"], tags["addr:suburb"] || tags["addr:city"]].filter(Boolean);
+        list.push({
+          id: `osm_${el.type}_${el.id}`,
+          name: String(name),
+          address: addrParts.join(", ") || String(category).replace(/_/g, " "),
+          latitude: pLat,
+          longitude: pLng,
+          category: String(category),
+          distanceMeters: Math.round(haversineMeters(coords.latitude, coords.longitude, pLat, pLng)),
+        });
+      }
+      list.sort((a, b) => (a.distanceMeters ?? 99999) - (b.distanceMeters ?? 99999));
+      const trimmed = list.slice(0, 20);
+      nearbyCache.set(cacheKey, { value: trimmed, expiresAt: Date.now() + 5 * 60_000 });
+      return trimmed;
+    }
+  } catch {
+    // Non-blocking fallback
+  }
+
+  return [];
+}
+
+export async function searchPlaces(
+  query: string,
+  nearLat?: number,
+  nearLng?: number
+): Promise<PlaceSuggestion[]> {
+  const clean = typeof query === "string" ? query.trim() : "";
+  if (!clean || clean.length < 2) return [];
+
+  const cacheKey = `${clean.toLowerCase()}_${nearLat?.toFixed(2) ?? ""}_${nearLng?.toFixed(2) ?? ""}`;
+  const cached = searchCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+
+  const googleKey = process.env.GOOGLE_MAPS_API_KEY;
+  if (googleKey) {
+    try {
+      const bias =
+        typeof nearLat === "number" && typeof nearLng === "number"
+          ? `&location=${nearLat},${nearLng}&radius=50000`
+          : "";
+      const url = `https://maps.googleapis.com/maps/api/place/textsearch/json?query=${encodeURIComponent(clean)}${bias}&key=${encodeURIComponent(googleKey)}`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+      if (res.ok) {
+        const data: any = await res.json();
+        const places: PlaceSuggestion[] = (data?.results || []).slice(0, 10).map((r: any) => {
+          const pLat = r.geometry?.location?.lat;
+          const pLng = r.geometry?.location?.lng;
+          return {
+            id: String(r.place_id || randomUUID()),
+            name: String(r.name || clean),
+            address: String(r.formatted_address || ""),
+            latitude: Number(pLat),
+            longitude: Number(pLng),
+            category: String((r.types && r.types[0]) || "place"),
+            distanceMeters:
+              typeof nearLat === "number" &&
+              typeof nearLng === "number" &&
+              typeof pLat === "number" &&
+              typeof pLng === "number"
+                ? Math.round(haversineMeters(nearLat, nearLng, pLat, pLng))
+                : null,
+          };
+        });
+        if (places.length > 0) {
+          searchCache.set(cacheKey, { value: places, expiresAt: Date.now() + 5 * 60_000 });
+          return places;
+        }
+      }
+    } catch {
+      // Fallback to Photon
+    }
+  }
+
+  try {
+    const bias =
+      typeof nearLat === "number" && typeof nearLng === "number"
+        ? `&lat=${nearLat}&lon=${nearLng}`
+        : "";
+    const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(clean)}&limit=10${bias}`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(5500) });
+    if (res.ok) {
+      const data: any = await res.json();
+      const features: any[] = data?.features || [];
+      const list: PlaceSuggestion[] = features
+        .map((f, idx) => {
+          const coordsArr = f?.geometry?.coordinates;
+          const props = f?.properties || {};
+          if (!Array.isArray(coordsArr) || coordsArr.length < 2) return null;
+          const pLng = Number(coordsArr[0]);
+          const pLat = Number(coordsArr[1]);
+          const addr = [props.street, props.district || props.locality, props.city || props.county, props.state, props.country]
+            .filter(Boolean)
+            .join(", ");
+          return {
+            id: `photon_${props.osm_id ?? idx}`,
+            name: String(props.name || props.street || props.city || clean),
+            address: addr || props.country || "",
+            latitude: pLat,
+            longitude: pLng,
+            category: String(props.osm_value || props.osm_key || "place"),
+            distanceMeters:
+              typeof nearLat === "number" && typeof nearLng === "number"
+                ? Math.round(haversineMeters(nearLat, nearLng, pLat, pLng))
+                : null,
+          } satisfies PlaceSuggestion;
+        })
+        .filter((x): x is PlaceSuggestion => x !== null);
+      searchCache.set(cacheKey, { value: list, expiresAt: Date.now() + 5 * 60_000 });
+      return list;
+    }
+  } catch {
+    // Non-blocking fallback
+  }
+
+  return [];
+}

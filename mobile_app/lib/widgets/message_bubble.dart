@@ -1662,7 +1662,10 @@ class MessageBubble extends StatelessWidget {
                           ),
                           children: [
                             TileLayer(
-                              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                              urlTemplate: theme.isDark
+                                  ? 'https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png'
+                                  : 'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+                              subdomains: const ['a', 'b', 'c', 'd'],
                               userAgentPackageName: 'com.dolsyx.mobile_app',
                             ),
                             MarkerLayer(

@@ -138,14 +138,13 @@ export default function LocationShareModal({
       zoom: 16,
       zoomControl: true,
     });
-    const tileUrl = isDark
-      ? "https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
-      : "https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png";
-    L.tileLayer(tileUrl, {
-      attribution: "&copy; OpenStreetMap &copy; CARTO",
-      subdomains: "abcd",
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "&copy; OpenStreetMap contributors",
       maxZoom: 19,
     }).addTo(map);
+    if (isDark) {
+      map.getPane("tilePane")?.style.setProperty("filter", "invert(92%) hue-rotate(180deg) brightness(95%) contrast(92%)");
+    }
 
     map.on("moveend", () => {
       const c = map.getCenter();

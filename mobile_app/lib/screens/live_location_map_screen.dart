@@ -249,8 +249,8 @@ class _LiveLocationMapScreenState extends State<LiveLocationMapScreen>
         ? DateTime.tryParse(focused['expiresAt'].toString())
         : widget.expiresAt;
     final isCurrentlyLive = widget.isLiveMode &&
-        !widget.isEnded &&
-        (focused != null || (activeExpiresAt != null && activeExpiresAt.isAfter(DateTime.now())));
+        (focused != null ||
+            (!widget.isEnded && activeExpiresAt != null && activeExpiresAt.isAfter(DateTime.now())));
     final amISharingFocused = focused != null && activeSenderId == myUserId;
 
     final markers = <Marker>[];
@@ -377,11 +377,19 @@ class _LiveLocationMapScreenState extends State<LiveLocationMapScreen>
             ),
             children: [
               TileLayer(
-                urlTemplate: Provider.of<ThemeProvider>(context).currentTheme.isDark
-                    ? 'https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png'
-                    : 'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
-                subdomains: const ['a', 'b', 'c', 'd'],
+                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                 userAgentPackageName: 'com.dolsyx.mobile_app',
+                tileBuilder: Provider.of<ThemeProvider>(context).currentTheme.isDark
+                    ? (context, tileWidget, tile) => ColorFiltered(
+                          colorFilter: const ColorFilter.matrix(<double>[
+                            -0.88, 0.0, 0.0, 0.0, 232.0,
+                            0.0, -0.86, 0.0, 0.0, 236.0,
+                            0.0, 0.0, -0.82, 0.0, 244.0,
+                            0.0, 0.0, 0.0, 1.0, 0.0,
+                          ]),
+                          child: tileWidget,
+                        )
+                    : null,
               ),
               if (_trailPoints.length >= 2)
                 PolylineLayer(

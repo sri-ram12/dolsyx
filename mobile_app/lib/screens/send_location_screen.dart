@@ -364,9 +364,7 @@ class _SendLocationScreenState extends State<SendLocationScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Provider.of<ThemeProvider>(context).currentTheme.isDark;
-    final tileUrl = isDark
-        ? 'https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png'
-        : 'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png';
+    const tileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
     final screenHeight = MediaQuery.of(context).size.height;
     final mapHeight = _isMapExpanded ? screenHeight * 0.62 : screenHeight * 0.42;
@@ -491,8 +489,18 @@ class _SendLocationScreenState extends State<SendLocationScreen> {
                             children: [
                               TileLayer(
                                 urlTemplate: tileUrl,
-                                subdomains: const ['a', 'b', 'c', 'd'],
                                 userAgentPackageName: 'com.dolsyx.mobile_app',
+                                tileBuilder: isDark
+                                    ? (context, tileWidget, tile) => ColorFiltered(
+                                          colorFilter: const ColorFilter.matrix(<double>[
+                                            -0.88, 0.0, 0.0, 0.0, 232.0,
+                                            0.0, -0.86, 0.0, 0.0, 236.0,
+                                            0.0, 0.0, -0.82, 0.0, 244.0,
+                                            0.0, 0.0, 0.0, 1.0, 0.0,
+                                          ]),
+                                          child: tileWidget,
+                                        )
+                                    : null,
                               ),
                               if (_gpsPosition != null)
                                 CircleLayer(
